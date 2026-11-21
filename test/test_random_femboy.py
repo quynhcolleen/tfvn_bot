@@ -3,25 +3,25 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import discord
+from discord.ext import commands
 from pymongo.errors import PyMongoError
 
 from cogs.cotd.random_femboy import (
     ALREADY_GONE_NOTICE,
     BUSY_MESSAGE,
+    CANCELLED_NOTICE,
     DB_ERROR,
     DELETE_DENIED,
     DELETED_NOTICE,
     EMPTY_MESSAGE,
-    MISSING_ID_MESSAGE,
-    NEED_LIST_MESSAGE,
+    LIST_DENIED,
     NO_URL_MESSAGE,
     STALE_ACTION,
     UPDATE_ERROR,
-    FemboyBrowserView,
-    RandomFemboyCog,
+    FemboyDeleteView,
     build_femboy_embed,
     clamp_index,
-    member_can_delete,
+    has_manage_messages,
     message_content,
     metadata_field_value,
 )
@@ -29,25 +29,25 @@ from cogs.cotd.random_femboy import (
 
 DOCS = [
     {
-        "_id": 3,
+        "_id": 30,
         "image_collection": "femboy",
         "url": "https://cdn.example/3.png",
         "metadata": {"ig": "https://ig.example/3"},
     },
     {
-        "_id": 1,
+        "_id": 10,
         "image_collection": "femboy",
         "url": "https://cdn.example/1.png",
         "metadata": {"fb": "https://fb.example/1"},
     },
     {
-        "_id": 9,
+        "_id": 2,
         "image_collection": "cat",
         "url": "https://cdn.example/cat.png",
         "metadata": {"x": "https://x.example/cat"},
     },
     {
-        "_id": 2,
+        "_id": 20,
         "image_collection": "femboy",
         "url": "https://cdn.example/2.png",
         "metadata": {
@@ -61,14 +61,7 @@ DOCS = [
 
 
 def matches(document: dict, query: dict) -> bool:
-    for key, expected in query.items():
-        value = document.get(key)
-        if isinstance(expected, dict) and "$lt" in expected:
-            if value is None or not value < expected["$lt"]:
-                return False
-        elif value != expected:
-            return False
-    return True
+    return all(document.get(key) == expected for key, expected in query.items())
 
 
 class FakeCursor:
@@ -120,12 +113,6 @@ class BrokenImages:
         raise PyMongoError("down")
 
 
-def make_cog(docs: list[dict] | None = None) -> tuple[RandomFemboyCog, FakeImages]:
-    images = FakeImages(DOCS if docs is None else docs)
-    cog = RandomFemboyCog(SimpleNamespace(db={"images": images}))
-    return cog, images
-
-
 def make_interaction(
     user_id: int = 42,
     *,
@@ -157,7 +144,7 @@ def http_error() -> discord.HTTPException:
     return discord.HTTPException(response, "Temporary failure")
 
 
-def button_labels(view: FemboyBrowserView) -> list[str]:
+def button_labels(view: discord.ui.View) -> list[str]:
     return [child.label for child in view.children]
 
 
@@ -166,13 +153,13 @@ def edited_embed(interaction: SimpleNamespace) -> discord.Embed:
 
 
 class TestFemboyHelpers(unittest.TestCase):
-    def test_delete_permission_reads_manage_messages(self) -> None:
+    def test_manage_messages_uses_guild_permissions(self) -> None:
         allowed = SimpleNamespace(guild_permissions=SimpleNamespace(manage_messages=True))
         denied = SimpleNamespace(guild_permissions=SimpleNamespace(manage_messages=False))
 
-        self.assertTrue(member_can_delete(allowed))
-        self.assertFalse(member_can_delete(denied))
-        self.assertFalse(member_can_delete(SimpleNamespace()))
+        self.assertTrue(has_manage_messages(allowed))
+        self.assertFalse(has_manage_messages(denied))
+        self.assertFalse(has_manage_messages(SimpleNamespace()))
 
     def test_metadata_and_page_helpers(self) -> None:
         self.assertIsNone(metadata_field_value("  "))
@@ -197,247 +184,357 @@ class TestFemboyHelpers(unittest.TestCase):
         self.assertIn("Ảnh 2/3", embed.footer.text or "")
         self.assertEqual(embed.color.value, 0xFF69B4)
 
-        confirming = build_femboy_embed(image, confirming=True)
-        self.assertEqual(confirming.title, "Xóa ảnh này?")
-        self.assertIn("Không thể hoàn tác", confirming.description or "")
-        self.assertEqual(confirming.color.value, 0xE74C3C)
         self.assertEqual(build_femboy_embed({"metadata": "nope"}).fields, [])
 
 
-class TestFemboyBrowser(unittest.IsolatedAsyncioTestCase):
+class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.cog, self.images = make_cog()
-        self.view = FemboyBrowserView(
-            self.cog,
-            author_id=42,
-            prefix="!tf ",
-            image=self.images.docs[3],
-        )
-        self.cog._views.add(self.view)
+        self.images = FakeImages(DOCS)
+        self.bot = commands.Bot(command_prefix="!tf ", intents=discord.Intents.none())
+        await self.bot.__aenter__()
+        self.addAsyncCleanup(self.bot.close)
+        self.bot._connection.user = SimpleNamespace(id=999)
+        self.bot.db = {"images": self.images}
+        await self.bot.load_extension("cogs.cotd.random_femboy")
+        self.cog = self.bot.get_cog("RandomFemboyCog")
 
-    async def asyncTearDown(self) -> None:
-        for view in list(self.cog._views):
-            view.stop()
-        self.view.stop()
-
-    async def test_random_command_sends_sorted_image_and_buttons(self) -> None:
-        ctx = SimpleNamespace(
-            author=SimpleNamespace(id=42),
-            prefix="!tf ",
-            send=AsyncMock(return_value=SimpleNamespace(edit=AsyncMock())),
+    async def invoke(
+        self, command: str, *, manage_messages: bool = True, in_guild: bool = True
+    ) -> commands.Context:
+        message = SimpleNamespace(
+            content=f"!tf random_femboy {command}".rstrip(),
+            author=SimpleNamespace(
+                id=42,
+                guild_permissions=discord.Permissions(manage_messages=manage_messages),
+            ),
+            guild=SimpleNamespace(id=123) if in_guild else None,
+            attachments=[],
+            _state=self.bot._connection,
         )
+        ctx = await self.bot.get_context(message)
+        self.assertTrue(ctx.valid)
+        ctx.send = AsyncMock(return_value=SimpleNamespace(edit=AsyncMock()))
+        await self.bot.invoke(ctx)
+        ctx.send.assert_awaited_once()
+        return ctx
+
+    async def open_delete(self) -> FemboyDeleteView:
+        ctx = await self.invoke("delete 2")
+        return ctx.send.await_args.kwargs["view"]
+
+    async def test_random_command_sends_image_and_metadata_without_buttons(self) -> None:
         with patch("cogs.cotd.random_femboy.random.randint", return_value=1):
-            await self.cog.random_femboy.callback(self.cog, ctx)
+            ctx = await self.invoke("", manage_messages=False, in_guild=False)
 
-        content = ctx.send.await_args.args[0]
-        view = ctx.send.await_args.kwargs["view"]
-        embed = ctx.send.await_args.kwargs["embed"]
-        self.assertEqual(content, "https://cdn.example/2.png")
-        self.assertEqual(button_labels(view), ["Trước", "Danh sách", "Sau", "Xóa"])
-        self.assertTrue(view.prev_button.disabled)
-        self.assertFalse(view.list_button.disabled)
-        self.assertTrue(view.next_button.disabled)
+        sent = ctx.send.await_args
+        self.assertEqual(sent.args, ("https://cdn.example/2.png",))
+        embed = sent.kwargs["embed"]
         self.assertEqual([field.name for field in embed.fields], ["📘 Facebook", "❌ X"])
-        self.assertIn(view, self.cog._views)
-        self.assertEqual(view.message, ctx.send.return_value)
+        self.assertIsNone(embed.footer.text)
+        self.assertNotIn("view", sent.kwargs)
 
-    async def test_empty_and_database_failures_stay_off_the_buttons(self) -> None:
-        empty_cog, _ = make_cog([])
-        ctx = SimpleNamespace(author=SimpleNamespace(id=42), prefix="!tf ", send=AsyncMock())
-        await empty_cog.random_femboy.callback(empty_cog, ctx)
-        self.assertEqual(ctx.send.await_args.args[0], EMPTY_MESSAGE)
-        self.assertNotIn("view", ctx.send.await_args.kwargs)
+    async def test_list_starts_at_first_image_and_pages_in_saved_order(self) -> None:
+        ctx = await self.invoke("list")
+        sent = ctx.send.await_args
+        view = sent.kwargs["view"]
+        self.assertEqual(sent.args, ("https://cdn.example/1.png",))
+        self.assertIn("Ảnh 1/3", sent.kwargs["embed"].footer.text)
+        self.assertEqual(button_labels(view), ["Trước", "Sau", "Xóa"])
+        self.assertTrue(view.prev_button.disabled)
+        self.assertFalse(view.next_button.disabled)
 
-        broken = RandomFemboyCog(SimpleNamespace(db={"images": BrokenImages()}))
-        failed = SimpleNamespace(send=AsyncMock())
-        await broken.random_femboy.callback(broken, failed)
-        self.assertEqual(failed.send.await_args.args[0], DB_ERROR)
-
-    async def test_list_and_paging_follow_saved_order(self) -> None:
         interaction = make_interaction()
-        await self.view.list_button.callback(interaction)
-
-        self.assertEqual(self.view.mode, "list")
-        self.assertEqual(self.view.index, 1)
-        self.assertEqual(self.view.total, 3)
+        await view.next_button.callback(interaction)
         self.assertEqual(
             interaction.response.edit_message.await_args.kwargs["content"],
             "https://cdn.example/2.png",
         )
-        self.assertIn("Ảnh 2/3", edited_embed(interaction).footer.text or "")
-        self.assertFalse(self.view.prev_button.disabled)
-        self.assertTrue(self.view.list_button.disabled)
-        self.assertFalse(self.view.next_button.disabled)
+        self.assertIn("Ảnh 2/3", edited_embed(interaction).footer.text)
+        self.assertFalse(view.prev_button.disabled)
+        self.assertFalse(view.next_button.disabled)
 
-        await self.view.next_button.callback(make_interaction())
-        self.assertEqual(self.view.image["_id"], 3)
-        self.assertTrue(self.view.next_button.disabled)
+        await view.next_button.callback(make_interaction())
+        self.assertEqual(view.index, 2)
+        self.assertTrue(view.next_button.disabled)
 
-        await self.view.prev_button.callback(make_interaction())
-        await self.view.prev_button.callback(make_interaction())
-        self.assertEqual(self.view.image["_id"], 1)
-        self.assertTrue(self.view.prev_button.disabled)
-        self.assertEqual(
-            [document["_id"] for document in self.images.docs if document["image_collection"] == "cat"],
-            [9],
+        await view.prev_button.callback(make_interaction())
+        await view.prev_button.callback(make_interaction())
+        self.assertEqual(view.index, 0)
+        self.assertTrue(view.prev_button.disabled)
+
+    async def test_list_requires_manage_messages_in_a_server(self) -> None:
+        with patch.object(self.cog.catalog, "count") as count:
+            denied = await self.invoke("list", manage_messages=False)
+            dm = await self.invoke("list", in_guild=False)
+        for ctx in (denied, dm):
+            self.assertEqual(ctx.send.await_args.args, (LIST_DENIED,))
+            self.assertNotIn("view", ctx.send.await_args.kwargs)
+        count.assert_not_called()
+
+    async def test_paging_rechecks_manage_messages(self) -> None:
+        ctx = await self.invoke("list")
+        view = ctx.send.await_args.kwargs["view"]
+        denied = make_interaction(manage_messages=False)
+        with patch.object(self.cog.catalog, "count") as count:
+            await view.next_button.callback(denied)
+
+        self.assertEqual(denied.response.send_message.await_args.args, (LIST_DENIED,))
+        denied.response.edit_message.assert_not_awaited()
+        count.assert_not_called()
+
+    async def test_list_delete_targets_the_displayed_image_after_its_number_changes(self) -> None:
+        ctx = await self.invoke("list")
+        browser = ctx.send.await_args.kwargs["view"]
+        await browser.next_button.callback(make_interaction())
+        self.images.docs = [doc for doc in self.images.docs if doc["_id"] != 10]
+
+        requested = make_interaction()
+        await browser.delete_button.callback(requested)
+        preview = requested.response.edit_message.await_args.kwargs
+        confirmation = preview["view"]
+        self.assertEqual(preview["content"], "https://cdn.example/2.png")
+        self.assertEqual(button_labels(confirmation), ["Xác nhận xóa", "Hủy"])
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2, 20])
+        self.assertNotIn(browser, self.cog._views)
+
+        confirmed = make_interaction()
+        await confirmation.confirm_button.callback(confirmed)
+        restored = confirmed.response.edit_message.await_args.kwargs
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2])
+        self.assertIn(DELETED_NOTICE, restored["embed"].description)
+        self.assertIn("Ảnh 1/1", restored["embed"].footer.text)
+        self.assertEqual(restored["content"], "https://cdn.example/3.png")
+        self.assertEqual(button_labels(restored["view"]), ["Trước", "Sau", "Xóa"])
+        self.assertIs(restored["view"].message, browser.message)
+        self.assertNotIn(confirmation, self.cog._views)
+        self.assertIn(restored["view"], self.cog._views)
+
+    async def test_cancel_delete_from_list_restores_the_page(self) -> None:
+        ctx = await self.invoke("list")
+        browser = ctx.send.await_args.kwargs["view"]
+        await browser.next_button.callback(make_interaction())
+        requested = make_interaction()
+        await browser.delete_button.callback(requested)
+        confirmation = requested.response.edit_message.await_args.kwargs["view"]
+
+        cancelled = make_interaction()
+        await confirmation.cancel_button.callback(cancelled)
+        restored = cancelled.response.edit_message.await_args.kwargs
+        self.assertEqual(restored["content"], "https://cdn.example/2.png")
+        self.assertIn("Ảnh 2/3", restored["embed"].footer.text)
+        self.assertEqual(self.images.docs, DOCS)
+
+    async def test_deleting_the_last_list_image_closes_the_browser(self) -> None:
+        self.images.docs = [doc for doc in self.images.docs if doc["_id"] in (2, 10)]
+        ctx = await self.invoke("list")
+        browser = ctx.send.await_args.kwargs["view"]
+        requested = make_interaction()
+        await browser.delete_button.callback(requested)
+        confirmation = requested.response.edit_message.await_args.kwargs["view"]
+
+        confirmed = make_interaction()
+        await confirmation.confirm_button.callback(confirmed)
+        edited = confirmed.response.edit_message.await_args.kwargs
+        self.assertEqual(edited["content"], f"{DELETED_NOTICE}\n{EMPTY_MESSAGE}")
+        self.assertIsNone(edited["view"])
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [2])
+        self.assertEqual(self.cog._views, set())
+
+    async def test_list_delete_rechecks_manage_messages(self) -> None:
+        ctx = await self.invoke("list")
+        browser = ctx.send.await_args.kwargs["view"]
+        denied = make_interaction(manage_messages=False)
+        await browser.delete_button.callback(denied)
+        self.assertEqual(denied.response.send_message.await_args.args, (DELETE_DENIED,))
+        denied.response.edit_message.assert_not_awaited()
+
+        requested = make_interaction()
+        await browser.delete_button.callback(requested)
+        confirmation = requested.response.edit_message.await_args.kwargs["view"]
+        denied = make_interaction(manage_messages=False)
+        await confirmation.confirm_button.callback(denied)
+        self.assertEqual(denied.response.send_message.await_args.args, (DELETE_DENIED,))
+        self.assertEqual(self.images.docs, DOCS)
+
+    async def test_list_delete_reports_success_when_restoring_the_message_fails(self) -> None:
+        ctx = await self.invoke("list")
+        browser = ctx.send.await_args.kwargs["view"]
+        requested = make_interaction()
+        await browser.delete_button.callback(requested)
+        confirmation = requested.response.edit_message.await_args.kwargs["view"]
+
+        confirmed = make_interaction()
+        confirmed.response.edit_message.side_effect = http_error()
+        await confirmation.confirm_button.callback(confirmed)
+        notice = confirmed.response.send_message.await_args.args[0]
+        self.assertIn(DELETED_NOTICE, notice)
+        self.assertIn(UPDATE_ERROR, notice)
+        self.assertTrue(confirmation.is_finished())
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2, 20])
+        self.assertEqual(self.cog._views, set())
+
+    async def test_empty_collection_and_database_errors(self) -> None:
+        self.images.docs.clear()
+        for command in ("", "list"):
+            ctx = await self.invoke(command)
+            ctx.send.assert_awaited_once_with(EMPTY_MESSAGE)
+
+        self.cog.catalog.collection = BrokenImages()
+        for command in ("", "list", "delete 1"):
+            ctx = await self.invoke(command)
+            ctx.send.assert_awaited_once_with(DB_ERROR)
+
+    async def test_list_refresh_handles_empty_collection(self) -> None:
+        ctx = await self.invoke("list")
+        view = ctx.send.await_args.kwargs["view"]
+        self.images.docs.clear()
+        interaction = make_interaction()
+        await view.next_button.callback(interaction)
+
+        edited = interaction.response.edit_message.await_args.kwargs
+        self.assertEqual(edited["content"], EMPTY_MESSAGE)
+        self.assertIsNone(edited["view"])
+        self.assertNotIn(view, self.cog._views)
+
+    async def test_panels_reject_strangers_and_close_on_timeout_or_unload(self) -> None:
+        ctx = await self.invoke("list")
+        view = ctx.send.await_args.kwargs["view"]
+        confirmation = await self.open_delete()
+        for panel in (view, confirmation):
+            stranger = make_interaction(99)
+            self.assertFalse(await panel.interaction_check(stranger))
+            stranger.response.send_message.assert_awaited_once()
+
+        await view.on_timeout()
+        self.assertTrue(all(child.disabled for child in view.children))
+        view.message.edit.assert_awaited_once()
+        self.assertNotIn(view, self.cog._views)
+        expired = make_interaction()
+        self.assertFalse(await view.interaction_check(expired))
+        self.assertIn(
+            "!tf random_femboy list", expired.response.send_message.await_args.args[0]
         )
 
-    async def test_paging_before_list_asks_for_the_list_button(self) -> None:
+        confirmation.message.edit.side_effect = http_error()
+        await self.bot.unload_extension("cogs.cotd.random_femboy")
+        self.assertTrue(confirmation.is_finished())
+        self.assertTrue(all(child.disabled for child in confirmation.children))
+        confirmation.message.edit.assert_awaited_once()
+        self.assertEqual(self.cog._views, set())
+
+    async def test_busy_click_and_failed_message_edit_do_not_advance_the_list(self) -> None:
+        ctx = await self.invoke("list")
+        view = ctx.send.await_args.kwargs["view"]
+        view._busy = True
         interaction = make_interaction()
-        await self.view.prev_button.callback(interaction)
-
-        self.assertEqual(self.view.mode, "random")
-        interaction.response.send_message.assert_awaited()
-        self.assertIn(NEED_LIST_MESSAGE, interaction.response.send_message.await_args.args)
-
-    async def test_stranger_and_expired_panel_are_rejected(self) -> None:
-        stranger = make_interaction(99)
-        self.assertFalse(await self.view.interaction_check(stranger))
-        self.assertIn("random_femboy", stranger.response.send_message.await_args.args[0])
-
-        self.view.stop()
-        expired = make_interaction()
-        self.assertFalse(await self.view.interaction_check(expired))
-        self.assertIn("hết hạn", expired.response.send_message.await_args.args[0])
-
-    async def test_busy_click_does_not_start_another_edit(self) -> None:
-        self.view._busy = True
-        interaction = make_interaction()
-        await self.view.list_button.callback(interaction)
-
-        self.assertEqual(self.view.mode, "random")
+        await view.next_button.callback(interaction)
         self.assertEqual(interaction.response.send_message.await_args.args[0], BUSY_MESSAGE)
         interaction.response.edit_message.assert_not_awaited()
+        self.assertEqual(view.index, 0)
 
-    async def test_delete_requires_permission_then_confirmation(self) -> None:
-        await self.view.show_list(make_interaction())
-        denied = make_interaction(manage_messages=False)
-        await self.view.delete_button.callback(denied)
-
-        self.assertEqual(denied.response.send_message.await_args.args[0], DELETE_DENIED)
-        self.assertEqual(self.view.mode, "list")
-        self.assertEqual(len(self.images.docs), 4)
-
-        confirming = make_interaction()
-        await self.view.delete_button.callback(confirming)
-        self.assertEqual(button_labels(self.view), ["Xác nhận xóa", "Huỷ"])
-        self.assertEqual(edited_embed(confirming).title, "Xóa ảnh này?")
-        self.assertEqual(len(self.images.docs), 4)
-
-        await self.view.cancel_button.callback(make_interaction())
-        self.assertEqual(self.view.mode, "list")
-        self.assertEqual(self.view.image["_id"], 2)
-        self.assertEqual(len(self.images.docs), 4)
-
-    async def test_confirmed_delete_removes_only_that_femboy_image(self) -> None:
-        await self.view.show_list(make_interaction())
-        await self.view.ask_delete(make_interaction())
-        deleted = make_interaction()
-        await self.view.confirm_button.callback(deleted)
-
-        self.assertNotIn(2, [document["_id"] for document in self.images.docs])
-        self.assertEqual(self.view.image["_id"], 3)
-        self.assertEqual(self.view.index, 1)
-        self.assertEqual(self.view.total, 2)
-        self.assertEqual(edited_embed(deleted).description, DELETED_NOTICE)
-        self.assertEqual(
-            [document["_id"] for document in self.images.docs],
-            [3, 1, 9],
-        )
-
-        await self.view.ask_delete(make_interaction())
-        await self.view.confirm_delete(make_interaction())
-        self.assertEqual(self.view.image["_id"], 1)
-
-        await self.view.ask_delete(make_interaction())
-        finished = make_interaction()
-        await self.view.confirm_delete(finished)
-        self.assertEqual(
-            finished.response.edit_message.await_args.kwargs["content"],
-            EMPTY_MESSAGE,
-        )
-        self.assertIsNone(finished.response.edit_message.await_args.kwargs["view"])
-        self.assertEqual([document["_id"] for document in self.images.docs], [9])
-        self.assertNotIn(self.view, self.cog._views)
-
-    async def test_confirm_checks_permission_again_and_keeps_a_missing_image(self) -> None:
-        await self.view.ask_delete(make_interaction())
-        user = SimpleNamespace(
-            id=42,
-            guild_permissions=SimpleNamespace(manage_messages=False),
-        )
-        denied = make_interaction()
-        denied.user = user
-        await self.view.confirm_delete(denied)
-
-        self.assertEqual(denied.response.send_message.await_args.args[0], DELETE_DENIED)
-        self.assertIn(2, [document["_id"] for document in self.images.docs])
-        self.assertEqual(self.view.mode, "confirm")
-
-        self.view.image = {"url": "https://cdn.example/2.png"}
-        missing = make_interaction()
-        await self.view.ask_delete(missing)
-        self.assertEqual(missing.response.send_message.await_args.args[0], MISSING_ID_MESSAGE)
-
-    async def test_delete_of_an_already_removed_image_shows_a_neighbor(self) -> None:
-        await self.view.show_list(make_interaction())
-        await self.view.ask_delete(make_interaction())
-        self.images.docs = [
-            document for document in self.images.docs if document["_id"] != 2
-        ]
-        interaction = make_interaction()
-        await self.view.confirm_delete(interaction)
-
-        self.assertEqual(edited_embed(interaction).description, ALREADY_GONE_NOTICE)
-        self.assertEqual(self.view.image["_id"], 3)
-        self.assertEqual(self.view.mode, "list")
-
-    async def test_database_error_during_delete_leaves_the_confirm_step(self) -> None:
-        await self.view.ask_delete(make_interaction())
-
-        def fail(image_id):
-            raise PyMongoError("down")
-
-        self.cog.catalog.delete = fail
-        interaction = make_interaction()
-        await self.view.confirm_delete(interaction)
-
-        self.assertEqual(interaction.response.send_message.await_args.args[0], DB_ERROR)
-        self.assertEqual(self.view.mode, "confirm")
-        self.assertIn(2, [document["_id"] for document in self.images.docs])
-
-    async def test_stale_confirm_and_failed_message_edit(self) -> None:
-        stale = make_interaction()
-        await self.view.confirm_delete(stale)
-        self.assertEqual(stale.response.send_message.await_args.args[0], STALE_ACTION)
-
+        view._busy = False
         failing = make_interaction()
-        failing.response.edit_message = AsyncMock(side_effect=http_error())
-        await self.view.show_list(failing)
+        failing.response.edit_message.side_effect = http_error()
+        await view.next_button.callback(failing)
         self.assertEqual(failing.response.send_message.await_args.args[0], UPDATE_ERROR)
+        self.assertEqual(view.index, 0)
+        self.assertTrue(view.prev_button.disabled)
 
         done = make_interaction(done=True)
-        await self.view.show_list(done)
-        done.edit_original_response.assert_awaited()
+        await view.next_button.callback(done)
+        done.edit_original_response.assert_awaited_once()
+        self.assertEqual(view.index, 1)
 
-    async def test_timeout_and_unload_disable_buttons(self) -> None:
-        self.view.message = SimpleNamespace(edit=AsyncMock())
-        await self.view.on_timeout()
+    async def test_delete_checks_permissions_and_input_before_reading_database(self) -> None:
+        with patch.object(self.cog.catalog, "count") as count:
+            denied = await self.invoke("delete 2", manage_messages=False)
+            self.assertEqual(denied.send.await_args.args, (DELETE_DENIED,))
+            dm = await self.invoke("delete 2", in_guild=False)
+            self.assertIn("server", dm.send.await_args.args[0])
 
-        self.assertTrue(all(child.disabled for child in self.view.children))
-        self.view.message.edit.assert_awaited()
-        self.assertNotIn(self.view, self.cog._views)
+            for invalid in ("delete", "delete abc", "delete 0", "delete -1", "delete 1 2"):
+                with self.subTest(invalid=invalid):
+                    ctx = await self.invoke(invalid)
+                    self.assertIn("!tf random_femboy delete", ctx.send.await_args.args[0])
+                    self.assertNotIn("view", ctx.send.await_args.kwargs)
+            count.assert_not_called()
 
-        replacement = FemboyBrowserView(
-            self.cog,
-            author_id=42,
-            prefix="!tf ",
-            image=DOCS[1],
+    async def test_delete_rejects_out_of_range_numbers(self) -> None:
+        for number in (4, 10 ** 30):
+            with self.subTest(number=number):
+                ctx = await self.invoke(f"delete {number}")
+                self.assertIn("!tf random_femboy list", ctx.send.await_args.args[0])
+                self.assertNotIn("view", ctx.send.await_args.kwargs)
+        self.assertEqual(self.images.docs, DOCS)
+
+    async def test_delete_previews_the_numbered_image_and_cancels_without_mutation(self) -> None:
+        ctx = await self.invoke("delete 2")
+        sent = ctx.send.await_args
+        view = sent.kwargs["view"]
+        self.assertEqual(sent.args, ("https://cdn.example/2.png",))
+        self.assertEqual(sent.kwargs["embed"].title, "Xóa ảnh số 2?")
+        self.assertEqual(sent.kwargs["embed"].color.value, 0xE74C3C)
+        self.assertEqual(button_labels(view), ["Xác nhận xóa", "Hủy"])
+        self.assertEqual(self.images.docs, DOCS)
+
+        cancelled = make_interaction()
+        await view.cancel_button.callback(cancelled)
+        self.assertEqual(
+            cancelled.response.edit_message.await_args.kwargs["content"], CANCELLED_NOTICE
         )
-        replacement.message = SimpleNamespace(edit=AsyncMock(side_effect=http_error()))
-        self.cog._views.add(replacement)
-        await self.cog.cog_unload()
+        stale = make_interaction()
+        await view.confirm_button.callback(stale)
+        self.assertEqual(stale.response.send_message.await_args.args, (STALE_ACTION,))
+        self.assertEqual(self.images.docs, DOCS)
 
-        self.assertEqual(self.cog._views, set())
-        self.assertTrue(all(child.disabled for child in replacement.children))
-        replacement.message.edit.assert_awaited()
+    async def test_delete_keeps_the_previewed_target_when_numbers_change(self) -> None:
+        view = await self.open_delete()
+        self.images.docs = [doc for doc in self.images.docs if doc["_id"] != 10]
+
+        confirmed = make_interaction()
+        await view.confirm_button.callback(confirmed)
+        edited = confirmed.response.edit_message.await_args.kwargs
+        self.assertEqual(edited["content"], DELETED_NOTICE)
+        self.assertIsNone(edited["view"])
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2])
+        self.assertNotIn(view, self.cog._views)
+
+        repeated = make_interaction()
+        await view.confirm_button.callback(repeated)
+        self.assertEqual(repeated.response.send_message.await_args.args, (STALE_ACTION,))
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2])
+
+    async def test_confirmation_rechecks_manage_messages(self) -> None:
+        view = await self.open_delete()
+        denied = make_interaction(manage_messages=False)
+        await view.confirm_button.callback(denied)
+        self.assertEqual(denied.response.send_message.await_args.args, (DELETE_DENIED,))
+        self.assertEqual(self.images.docs, DOCS)
+        self.assertFalse(view.is_finished())
+
+    async def test_confirming_an_already_deleted_image_leaves_its_neighbor(self) -> None:
+        view = await self.open_delete()
+        self.images.docs = [doc for doc in self.images.docs if doc["_id"] != 20]
+
+        confirmed = make_interaction()
+        await view.confirm_button.callback(confirmed)
+        self.assertEqual(
+            confirmed.response.edit_message.await_args.kwargs["content"], ALREADY_GONE_NOTICE
+        )
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 10, 2])
+
+    async def test_database_error_during_confirmation_allows_a_retry(self) -> None:
+        view = await self.open_delete()
+        with patch.object(self.cog.catalog, "delete", side_effect=PyMongoError("down")):
+            failed = make_interaction()
+            await view.confirm_button.callback(failed)
+        self.assertEqual(failed.response.send_message.await_args.args, (DB_ERROR,))
+        self.assertEqual(self.images.docs, DOCS)
+        self.assertFalse(view.is_finished())
+
+        confirmed = make_interaction()
+        await view.confirm_button.callback(confirmed)
+        self.assertEqual(
+            confirmed.response.edit_message.await_args.kwargs["content"], DELETED_NOTICE
+        )
+        self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 10, 2])

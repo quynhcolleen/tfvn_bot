@@ -224,15 +224,32 @@ HELP_TOPICS = (
                 ),
             ),
             HelpSection(
-                name="Hoạt động cộng đồng",
+                name="Ảnh femboy",
                 entries=(
                     _entry(
                         "random_femboy",
+                        "Ảnh ngẫu nhiên từ bộ femboy kèm thông tin mạng xã hội.",
+                    ),
+                    _entry(
+                        "random_femboy list",
                         (
-                            "Ảnh ngẫu nhiên từ bộ femboy. Nút Danh sách để duyệt; "
-                            "nút Xóa (Quản lý tin nhắn) gỡ sau khi xác nhận."
+                            "Duyệt ảnh đã lưu bằng nút Trước và Sau. Bấm Xóa để xác nhận "
+                            "xóa ảnh đang xem. Cần quyền Quản lý tin nhắn."
                         ),
                     ),
+                    _entry(
+                        "random_femboy delete",
+                        (
+                            "Xem trước ảnh theo số trong danh sách rồi xác nhận xóa "
+                            "với quyền Quản lý tin nhắn."
+                        ),
+                        "random_femboy delete <số thứ tự>",
+                    ),
+                ),
+            ),
+            HelpSection(
+                name="Hoạt động cộng đồng",
+                entries=(
                     _entry(
                         "vote",
                         "Tạo vote; bot hỏi thời lượng và các lựa chọn khi cần.",

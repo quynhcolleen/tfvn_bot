@@ -1,4 +1,4 @@
-"""Random femboy image, plus a button browser to list and delete saved images."""
+"""Show, browse, and delete saved femboy images."""
 
 import logging
 import random
@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 FEMBOY_COLLECTION = "femboy"
 IMAGES_COLLECTION = "images"
-BROWSER_TIMEOUT_SECONDS = 180
+VIEW_TIMEOUT_SECONDS = 180
 FEMBOY_PINK = 0xFF69B4
 DELETE_RED = 0xE74C3C
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -21,16 +21,17 @@ FEMBOY_QUERY: dict[str, str] = {"image_collection": FEMBOY_COLLECTION}
 EMPTY_MESSAGE = "Hiện không có hình femboy nào được lưu trong cơ sở dữ liệu."
 DB_ERROR = "Không đọc được cơ sở dữ liệu. Hãy thử lại sau."
 UPDATE_ERROR = "Không cập nhật được tin nhắn. Hãy gọi lại lệnh."
+LIST_DENIED = "Bạn cần quyền Quản lý tin nhắn trong server để xem danh sách ảnh."
 DELETE_DENIED = "Bạn cần quyền Quản lý tin nhắn để xóa ảnh."
 BUSY_MESSAGE = "Đang xử lý. Chờ một chút nhé."
 MISSING_ID_MESSAGE = "Ảnh này không có mã để xóa."
 STALE_ACTION = "Thao tác này không còn hiệu lực."
 DELETED_NOTICE = "Đã xóa ảnh khỏi bộ sưu tập."
 ALREADY_GONE_NOTICE = "Ảnh này đã được xóa trước đó."
+CANCELLED_NOTICE = "Đã hủy xóa ảnh."
 NO_URL_MESSAGE = "Ảnh này không có đường dẫn."
 GENERIC_ERROR = "Có lỗi xảy ra. Hãy thử lại."
 CONFIRM_DESCRIPTION = "Ảnh sẽ bị xóa khỏi bộ sưu tập femboy. Không thể hoàn tác."
-NEED_LIST_MESSAGE = "Hãy bấm Danh sách trước."
 FOOTER_HINT = "Chỉ người gọi lệnh được bấm • Hết hạn sau 3 phút"
 
 SOCIAL_FIELDS = (
@@ -40,8 +41,8 @@ SOCIAL_FIELDS = (
 )
 
 
-def member_can_delete(user: Any) -> bool:
-    """Return whether this member may remove a saved femboy image."""
+def has_manage_messages(user: Any) -> bool:
+    """Return whether this member has the guild's Manage Messages permission."""
     permissions = getattr(user, "guild_permissions", None)
     return bool(getattr(permissions, "manage_messages", False))
 
@@ -69,14 +70,11 @@ def build_femboy_embed(
     *,
     index: int | None = None,
     total: int | None = None,
-    confirming: bool = False,
-    notice: str | None = None,
 ) -> discord.Embed:
-    """Build the pink metadata embed, or the red delete confirmation."""
+    """Build the metadata embed with an optional page number."""
     embed = discord.Embed(
-        title="Xóa ảnh này?" if confirming else "Thông tin thêm về femboy này",
-        description=CONFIRM_DESCRIPTION if confirming else notice,
-        color=DELETE_RED if confirming else FEMBOY_PINK,
+        title="Thông tin thêm về femboy này",
+        color=FEMBOY_PINK,
     )
     metadata = image.get("metadata")
     if isinstance(metadata, dict):
@@ -88,8 +86,16 @@ def build_femboy_embed(
                 embed.add_field(name=label, value=value, inline=False)
     if index is not None and total:
         embed.set_footer(text=f"Ảnh {index + 1}/{total} • {FOOTER_HINT}")
-    else:
-        embed.set_footer(text=FOOTER_HINT)
+    return embed
+
+
+def build_delete_embed(image: dict[str, Any], number: int) -> discord.Embed:
+    """Preview the saved image selected for deletion."""
+    embed = build_femboy_embed(image)
+    embed.title = f"Xóa ảnh số {number}?"
+    embed.description = CONFIRM_DESCRIPTION
+    embed.color = DELETE_RED
+    embed.set_footer(text=FOOTER_HINT)
     return embed
 
 
@@ -117,15 +123,16 @@ class FemboyImageCatalog:
         )
         return found[0] if found else None
 
-    def index_of(self, image_id: Any) -> int:
-        return int(
-            self.collection.count_documents(
-                {
-                    "image_collection": FEMBOY_COLLECTION,
-                    "_id": {"$lt": image_id},
-                }
-            )
-        )
+    def page(self, index: int) -> tuple[dict[str, Any], int, int] | None:
+        """Return the image, page index, and count for the nearest available page."""
+        total = self.count()
+        page_index = clamp_index(index, total)
+        if page_index is None:
+            return None
+        image = self.at(page_index)
+        if image is None:
+            return None
+        return image, page_index, total
 
     def pick_random(self) -> dict[str, Any] | None:
         total = self.count()
@@ -155,167 +162,61 @@ async def send_private(interaction: discord.Interaction, content: str) -> None:
                 allowed_mentions=NO_MENTIONS,
             )
     except discord.HTTPException:
-        logger.debug("Could not send femboy browser notice", exc_info=True)
+        logger.debug("Could not send femboy interaction notice", exc_info=True)
 
 
-class FemboyNavButton(discord.ui.Button["FemboyBrowserView"]):
-    def __init__(self, *, label: str, emoji: str, delta: int) -> None:
-        super().__init__(
-            label=label,
-            emoji=emoji,
-            style=discord.ButtonStyle.secondary,
-            row=0,
-        )
-        self.delta = delta
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        view = self.view
-        if isinstance(view, FemboyBrowserView):
-            await view.move(interaction, self.delta)
-
-
-class FemboyListButton(discord.ui.Button["FemboyBrowserView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            label="Danh sách",
-            emoji="📋",
-            style=discord.ButtonStyle.primary,
-            row=0,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        view = self.view
-        if isinstance(view, FemboyBrowserView):
-            await view.show_list(interaction)
-
-
-class FemboyDeleteButton(discord.ui.Button["FemboyBrowserView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            label="Xóa",
-            emoji="🗑️",
-            style=discord.ButtonStyle.danger,
-            row=1,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        view = self.view
-        if isinstance(view, FemboyBrowserView):
-            await view.ask_delete(interaction)
-
-
-class FemboyConfirmDeleteButton(discord.ui.Button["FemboyBrowserView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            label="Xác nhận xóa",
-            emoji="✅",
-            style=discord.ButtonStyle.danger,
-            row=0,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        view = self.view
-        if isinstance(view, FemboyBrowserView):
-            await view.confirm_delete(interaction)
-
-
-class FemboyCancelDeleteButton(discord.ui.Button["FemboyBrowserView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            label="Huỷ",
-            emoji="❎",
-            style=discord.ButtonStyle.secondary,
-            row=0,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        view = self.view
-        if isinstance(view, FemboyBrowserView):
-            await view.cancel_delete(interaction)
-
-
-class FemboyBrowserView(discord.ui.View):
-    """Author-only panel to browse the femboy collection and confirm a delete."""
+class _FemboyView(discord.ui.View):
+    """Track an author-only view until it closes or times out."""
 
     def __init__(
         self,
         cog: "RandomFemboyCog",
         *,
         author_id: int,
-        prefix: str,
-        image: dict[str, Any],
+        command_display: str,
     ) -> None:
-        super().__init__(timeout=BROWSER_TIMEOUT_SECONDS)
+        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
         self.cog = cog
         self.author_id = author_id
-        self.prefix = prefix
-        self.image = image
-        self.mode = "random"
-        self._return_mode = "random"
-        self.index = 0
-        self.total = 0
+        self.command_display = command_display
         self.message: discord.Message | None = None
         self._busy = False
-        self._closed = False
-        self.prev_button = FemboyNavButton(label="Trước", emoji="⬅️", delta=-1)
-        self.list_button = FemboyListButton()
-        self.next_button = FemboyNavButton(label="Sau", emoji="➡️", delta=1)
-        self.delete_button = FemboyDeleteButton()
-        self.confirm_button = FemboyConfirmDeleteButton()
-        self.cancel_button = FemboyCancelDeleteButton()
-        self._apply_buttons()
-
-    def _apply_buttons(self) -> None:
-        self.clear_items()
-        if self.mode == "confirm":
-            self.add_item(self.confirm_button)
-            self.add_item(self.cancel_button)
-            return
-        listing = self.mode == "list"
-        self.prev_button.disabled = not (listing and self.index > 0)
-        self.next_button.disabled = not (listing and self.index < self.total - 1)
-        self.list_button.disabled = listing
-        self.add_item(self.prev_button)
-        self.add_item(self.list_button)
-        self.add_item(self.next_button)
-        self.add_item(self.delete_button)
-
-    def _position(self) -> tuple[int | None, int | None]:
-        showing_list = self.mode == "list" or (
-            self.mode == "confirm" and self._return_mode == "list"
-        )
-        if showing_list and self.total > 0:
-            return self.index, self.total
-        return None, None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await send_private(
-                interaction,
-                "Chỉ người gọi lệnh được dùng các nút này. "
-                f"Hãy gọi `{self.prefix}random_femboy`.",
-            )
+            await send_private(interaction, "Chỉ người gọi lệnh được dùng các nút này.")
             return False
-        if self._closed or self.is_finished():
+        if self.is_finished():
             await send_private(
                 interaction,
-                f"Bảng đã hết hạn. Hãy gọi lại `{self.prefix}random_femboy`.",
+                f"Bảng đã đóng. Hãy gọi lại `{self.command_display}`.",
             )
             return False
         return True
 
+    def _close(self) -> None:
+        self.stop()
+        self.cog._views.discard(self)
+
+    async def _claim(self, interaction: discord.Interaction) -> bool:
+        if self.is_finished():
+            await send_private(interaction, STALE_ACTION)
+            return False
+        if self._busy:
+            await send_private(interaction, BUSY_MESSAGE)
+            return False
+        self._busy = True
+        return True
+
     async def on_timeout(self) -> None:
-        self._closed = True
+        self._close()
         for child in self.children:
             child.disabled = True
-        self.cog._views.discard(self)
-        message = self.message
-        if message is None:
-            return
-        try:
-            await message.edit(view=self)
-        except discord.HTTPException:
-            logger.debug("Could not disable expired femboy browser", exc_info=True)
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                logger.debug("Could not disable femboy view", exc_info=True)
 
     async def on_error(
         self,
@@ -323,41 +224,22 @@ class FemboyBrowserView(discord.ui.View):
         error: Exception,
         item: discord.ui.Item,
     ) -> None:
-        logger.exception("Femboy browser button failed", exc_info=error)
-        self._busy = False
+        logger.exception("Femboy view button failed", exc_info=error)
         await send_private(interaction, GENERIC_ERROR)
-
-    def _claim(self) -> bool:
-        if self._busy:
-            return False
-        self._busy = True
-        return True
-
-    async def _reject_if_busy(self, interaction: discord.Interaction) -> bool:
-        if self._claim():
-            return False
-        await send_private(interaction, BUSY_MESSAGE)
-        return True
 
     async def _edit(
         self,
         interaction: discord.Interaction,
         *,
-        confirming: bool = False,
-        notice: str | None = None,
-    ) -> None:
-        self._apply_buttons()
-        index, total = self._position()
+        content: str,
+        embed: discord.Embed | None,
+        view: discord.ui.View | None,
+        failure_notice: str = UPDATE_ERROR,
+    ) -> bool:
         payload = {
-            "content": message_content(self.image),
-            "embed": build_femboy_embed(
-                self.image,
-                index=index,
-                total=total,
-                confirming=confirming,
-                notice=notice,
-            ),
-            "view": self,
+            "content": content,
+            "embed": embed,
+            "view": view,
             "allowed_mentions": NO_MENTIONS,
         }
         try:
@@ -366,155 +248,227 @@ class FemboyBrowserView(discord.ui.View):
             else:
                 await interaction.response.edit_message(**payload)
         except discord.HTTPException:
-            logger.warning("Could not update femboy browser message", exc_info=True)
-            await send_private(interaction, UPDATE_ERROR)
+            logger.warning("Could not update femboy view message", exc_info=True)
+            await send_private(interaction, failure_notice)
+            return False
+        return True
 
-    async def _show_empty(self, interaction: discord.Interaction) -> None:
-        self._closed = True
-        self.cog._views.discard(self)
-        self.stop()
-        try:
-            if interaction.response.is_done():
-                await interaction.edit_original_response(
-                    content=EMPTY_MESSAGE,
-                    embed=None,
-                    view=None,
-                )
-            else:
-                await interaction.response.edit_message(
-                    content=EMPTY_MESSAGE,
-                    embed=None,
-                    view=None,
-                )
-        except discord.HTTPException:
-            logger.warning("Could not clear empty femboy browser", exc_info=True)
-            await send_private(interaction, UPDATE_ERROR)
+    async def _finish(self, interaction: discord.Interaction, notice: str) -> None:
+        if self.is_finished():
+            await send_private(interaction, STALE_ACTION)
+            return
+        self._close()
+        await self._edit(
+            interaction, content=notice, embed=None, view=None, failure_notice=notice
+        )
 
-    async def show_list(self, interaction: discord.Interaction) -> None:
-        if await self._reject_if_busy(interaction):
+    async def _replace(
+        self,
+        interaction: discord.Interaction,
+        replacement: "_FemboyView",
+        *,
+        content: str,
+        embed: discord.Embed,
+        failure_notice: str = UPDATE_ERROR,
+    ) -> bool:
+        if not await self._edit(
+            interaction,
+            content=content,
+            embed=embed,
+            view=replacement,
+            failure_notice=failure_notice,
+        ):
+            replacement.stop()
+            return False
+        replacement.message = self.message
+        if self.is_finished():
+            await replacement.on_timeout()
+            return False
+        self._close()
+        self.cog._views.add(replacement)
+        return True
+
+
+class FemboyBrowserView(_FemboyView):
+    """Page through the current numbered collection."""
+
+    def __init__(
+        self,
+        cog: "RandomFemboyCog",
+        *,
+        author_id: int,
+        command_display: str,
+        image: dict[str, Any],
+        index: int,
+        total: int,
+    ) -> None:
+        super().__init__(cog, author_id=author_id, command_display=command_display)
+        self.image = image
+        self.index = index
+        self.total = total
+        self._update_buttons(self.index, self.total)
+
+    def _update_buttons(self, index: int, total: int) -> None:
+        self.prev_button.disabled = index == 0
+        self.next_button.disabled = index >= total - 1
+
+    @discord.ui.button(label="Trước", emoji="⬅️", style=discord.ButtonStyle.secondary)
+    async def prev_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self.move(interaction, -1)
+
+    @discord.ui.button(label="Sau", emoji="➡️", style=discord.ButtonStyle.secondary)
+    async def next_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self.move(interaction, 1)
+
+    @discord.ui.button(label="Xóa", emoji="🗑️", style=discord.ButtonStyle.danger)
+    async def delete_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if not has_manage_messages(interaction.user):
+            await send_private(interaction, DELETE_DENIED)
+            return
+        if not await self._claim(interaction):
             return
         try:
-            try:
-                total = self.cog.catalog.count()
-                image_id = self.image.get("_id")
-                raw_index = (
-                    self.cog.catalog.index_of(image_id) if image_id is not None else 0
-                )
-                index = clamp_index(raw_index, total)
-                image = self.cog.catalog.at(index) if index is not None else None
-            except PyMongoError:
-                logger.exception("Could not list femboy images")
-                await send_private(interaction, DB_ERROR)
+            image_id = self.image.get("_id")
+            if image_id is None:
+                await send_private(interaction, MISSING_ID_MESSAGE)
                 return
-            if image is None:
-                await self._show_empty(interaction)
-                return
-            self.mode = "list"
-            self._return_mode = "list"
-            self.total = total
-            self.index = index
-            self.image = image
-            await self._edit(interaction)
+            confirmation = FemboyDeleteView(
+                self.cog,
+                author_id=self.author_id,
+                command_display=self.command_display,
+                image_id=image_id,
+                return_index=self.index,
+            )
+            await self._replace(
+                interaction,
+                confirmation,
+                content=message_content(self.image),
+                embed=build_delete_embed(self.image, self.index + 1),
+            )
         finally:
             self._busy = False
 
     async def move(self, interaction: discord.Interaction, delta: int) -> None:
-        if await self._reject_if_busy(interaction):
+        if not has_manage_messages(interaction.user):
+            await send_private(interaction, LIST_DENIED)
+            return
+        if not await self._claim(interaction):
             return
         try:
-            if self.mode != "list":
-                await send_private(interaction, NEED_LIST_MESSAGE)
-                return
             try:
-                total = self.cog.catalog.count()
-                index = clamp_index(self.index + delta, total)
-                image = self.cog.catalog.at(index) if index is not None else None
+                page = self.cog.catalog.page(self.index + delta)
             except PyMongoError:
                 logger.exception("Could not page femboy images")
                 await send_private(interaction, DB_ERROR)
                 return
-            if index is None or image is None:
-                await self._show_empty(interaction)
+            if page is None:
+                await self._finish(interaction, EMPTY_MESSAGE)
                 return
-            self.total = total
-            self.index = index
-            self.image = image
-            await self._edit(interaction)
-        finally:
-            self._busy = False
-
-    async def ask_delete(self, interaction: discord.Interaction) -> None:
-        if await self._reject_if_busy(interaction):
-            return
-        try:
-            if not member_can_delete(interaction.user):
-                await send_private(interaction, DELETE_DENIED)
-                return
-            if self.image.get("_id") is None:
-                await send_private(interaction, MISSING_ID_MESSAGE)
-                return
-            if self.mode == "confirm":
-                await send_private(interaction, STALE_ACTION)
-                return
-            self._return_mode = self.mode
-            self.mode = "confirm"
-            await self._edit(interaction, confirming=True)
-        finally:
-            self._busy = False
-
-    async def cancel_delete(self, interaction: discord.Interaction) -> None:
-        if await self._reject_if_busy(interaction):
-            return
-        try:
-            if self.mode != "confirm":
-                await send_private(interaction, STALE_ACTION)
-                return
-            self.mode = (
-                self._return_mode
-                if self._return_mode in {"list", "random"}
-                else "random"
+            image, index, total = page
+            self._update_buttons(index, total)
+            updated = await self._edit(
+                interaction,
+                content=message_content(image),
+                embed=build_femboy_embed(image, index=index, total=total),
+                view=self,
             )
-            await self._edit(interaction)
+            if updated:
+                self.image, self.index, self.total = image, index, total
+            elif not self.is_finished():
+                self._update_buttons(self.index, self.total)
         finally:
             self._busy = False
 
-    async def confirm_delete(self, interaction: discord.Interaction) -> None:
-        if await self._reject_if_busy(interaction):
+
+class FemboyDeleteView(_FemboyView):
+    """Confirm deletion of the one document shown in the preview."""
+
+    def __init__(
+        self,
+        cog: "RandomFemboyCog",
+        *,
+        author_id: int,
+        command_display: str,
+        image_id: Any,
+        return_index: int | None = None,
+    ) -> None:
+        super().__init__(cog, author_id=author_id, command_display=command_display)
+        self.image_id = image_id
+        self.return_index = return_index
+
+    @discord.ui.button(label="Xác nhận xóa", emoji="✅", style=discord.ButtonStyle.danger)
+    async def confirm_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if not has_manage_messages(interaction.user):
+            await send_private(interaction, DELETE_DENIED)
+            return
+        if not await self._claim(interaction):
             return
         try:
-            if self.mode != "confirm":
-                await send_private(interaction, STALE_ACTION)
-                return
-            if not member_can_delete(interaction.user):
-                await send_private(interaction, DELETE_DENIED)
-                return
-            image_id = self.image.get("_id")
             try:
-                deleted = self.cog.catalog.delete(image_id)
-                total = self.cog.catalog.count()
-                raw_index = (
-                    self.cog.catalog.index_of(image_id) if image_id is not None else 0
-                )
-                index = clamp_index(raw_index, total)
-                image = self.cog.catalog.at(index) if index is not None else None
+                deleted = self.cog.catalog.delete(self.image_id)
             except PyMongoError:
-                logger.exception("Could not delete femboy image %s", image_id)
+                logger.exception("Could not delete femboy image %s", self.image_id)
                 await send_private(interaction, DB_ERROR)
                 return
             if deleted:
-                logger.info("Deleted femboy image %s", image_id)
-            if index is None or image is None:
-                await self._show_empty(interaction)
-                return
-            self.mode = "list"
-            self._return_mode = "list"
-            self.total = total
-            self.index = index
-            self.image = image
+                logger.info("Deleted femboy image %s", self.image_id)
             notice = DELETED_NOTICE if deleted else ALREADY_GONE_NOTICE
-            await self._edit(interaction, notice=notice)
+            await self._complete(interaction, notice)
         finally:
             self._busy = False
+
+    @discord.ui.button(label="Hủy", emoji="❎", style=discord.ButtonStyle.secondary)
+    async def cancel_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if not await self._claim(interaction):
+            return
+        try:
+            await self._complete(interaction, CANCELLED_NOTICE)
+        finally:
+            self._busy = False
+
+    async def _complete(self, interaction: discord.Interaction, notice: str) -> None:
+        if self.return_index is None or not has_manage_messages(interaction.user):
+            await self._finish(interaction, notice)
+            return
+        try:
+            page = self.cog.catalog.page(self.return_index)
+        except PyMongoError:
+            logger.exception("Could not reopen femboy browser after confirmation")
+            await self._finish(interaction, f"{notice}\n{DB_ERROR}")
+            return
+        if page is None:
+            await self._finish(interaction, f"{notice}\n{EMPTY_MESSAGE}")
+            return
+
+        image, index, total = page
+        browser = FemboyBrowserView(
+            self.cog,
+            author_id=self.author_id,
+            command_display=self.command_display,
+            image=image,
+            index=index,
+            total=total,
+        )
+        embed = build_femboy_embed(image, index=index, total=total)
+        embed.description = notice
+        if not await self._replace(
+            interaction,
+            browser,
+            content=message_content(image),
+            embed=embed,
+            failure_notice=f"{notice}\n{UPDATE_ERROR}",
+        ):
+            self._close()
 
 
 class RandomFemboyCog(commands.Cog):
@@ -522,29 +476,19 @@ class RandomFemboyCog(commands.Cog):
         self.bot = bot
         self.db = bot.db
         self.catalog = FemboyImageCatalog(bot.db)
-        self._views: set[FemboyBrowserView] = set()
+        self._views: set[_FemboyView] = set()
 
     async def cog_unload(self) -> None:
         for view in list(self._views):
-            view._closed = True
-            for child in view.children:
-                child.disabled = True
-            message = view.message
-            view.stop()
-            if message is None:
-                continue
-            try:
-                await message.edit(view=view)
-            except discord.HTTPException:
-                logger.debug("Could not disable femboy browser on unload", exc_info=True)
-        self._views.clear()
+            await view.on_timeout()
 
-    @commands.command(
+    @commands.group(
         name="random_femboy",
-        help="Xem ảnh femboy ngẫu nhiên, rồi duyệt hoặc xóa bằng nút.",
+        invoke_without_command=True,
+        help="Xem ảnh femboy ngẫu nhiên kèm thông tin mạng xã hội.",
     )
     async def random_femboy(self, ctx: commands.Context) -> None:
-        """Show one random saved femboy image and attach list/delete buttons."""
+        """Show one random saved femboy image with its metadata."""
         try:
             image = self.catalog.pick_random()
         except PyMongoError:
@@ -555,20 +499,110 @@ class RandomFemboyCog(commands.Cog):
             await ctx.send(EMPTY_MESSAGE)
             return
 
+        await ctx.send(
+            message_content(image),
+            embed=build_femboy_embed(image),
+            allowed_mentions=NO_MENTIONS,
+        )
+
+    @random_femboy.command(name="list", help="Duyệt và xóa ảnh femboy đã lưu.")
+    @commands.has_guild_permissions(manage_messages=True)
+    async def list_femboy(self, ctx: commands.Context) -> None:
+        """Open the collection browser on the first saved image."""
+        try:
+            page = self.catalog.page(0)
+        except PyMongoError:
+            logger.exception("Could not list femboy images")
+            await ctx.send(DB_ERROR)
+            return
+        if page is None:
+            await ctx.send(EMPTY_MESSAGE)
+            return
+
+        image, index, total = page
         view = FemboyBrowserView(
             self,
             author_id=ctx.author.id,
-            prefix=ctx.prefix or "!tf ",
+            command_display=f"{ctx.prefix or '!tf '}random_femboy list",
             image=image,
+            index=index,
+            total=total,
         )
         message = await ctx.send(
             message_content(image),
-            embed=build_femboy_embed(image),
+            embed=build_femboy_embed(image, index=index, total=total),
             view=view,
             allowed_mentions=NO_MENTIONS,
         )
         view.message = message
         self._views.add(view)
+
+    @list_femboy.error
+    async def list_femboy_error(
+        self, ctx: commands.Context, error: commands.CommandError
+    ) -> None:
+        if isinstance(error, (commands.NoPrivateMessage, commands.MissingPermissions)):
+            await ctx.send(LIST_DENIED, allowed_mentions=NO_MENTIONS)
+            return
+        raise error
+
+    @random_femboy.command(
+        name="delete",
+        help="Xem trước và xác nhận xóa ảnh theo số thứ tự trong danh sách.",
+        ignore_extra=False,
+    )
+    @commands.has_guild_permissions(manage_messages=True)
+    async def delete_femboy(
+        self, ctx: commands.Context, number: commands.Range[int, 1]
+    ) -> None:
+        """Look up the current list number and confirm removal of that document."""
+        prefix = ctx.prefix or "!tf "
+        try:
+            total = self.catalog.count()
+            image = self.catalog.at(number - 1) if number <= total else None
+        except PyMongoError:
+            logger.exception("Could not load a femboy image for deletion")
+            await ctx.send(DB_ERROR)
+            return
+        if image is None:
+            await ctx.send(
+                f"Không tìm thấy ảnh theo số này. Hãy xem `{prefix}random_femboy list`.",
+                allowed_mentions=NO_MENTIONS,
+            )
+            return
+        image_id = image.get("_id")
+        if image_id is None:
+            await ctx.send(MISSING_ID_MESSAGE)
+            return
+
+        view = FemboyDeleteView(
+            self,
+            author_id=ctx.author.id,
+            command_display=f"{prefix}random_femboy delete {number}",
+            image_id=image_id,
+        )
+        view.message = await ctx.send(
+            message_content(image),
+            embed=build_delete_embed(image, number),
+            view=view,
+            allowed_mentions=NO_MENTIONS,
+        )
+        self._views.add(view)
+
+    @delete_femboy.error
+    async def delete_femboy_error(
+        self, ctx: commands.Context, error: commands.CommandError
+    ) -> None:
+        if isinstance(error, commands.NoPrivateMessage):
+            message = "Lệnh xóa ảnh chỉ dùng được trong server."
+        elif isinstance(error, commands.MissingPermissions):
+            message = DELETE_DENIED
+        elif isinstance(error, commands.UserInputError):
+            prefix = ctx.prefix or "!tf "
+            message = f"Dùng `{prefix}random_femboy delete <số thứ tự>` với số nguyên dương."
+        else:
+            raise error
+        await ctx.send(message, allowed_mentions=NO_MENTIONS)
 
 
 async def setup(bot: commands.Bot) -> None:

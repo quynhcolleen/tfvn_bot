@@ -161,11 +161,17 @@ No user commands. Event listeners only:
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `random_femboy` | Everyone; delete needs Manage Messages | Random image from `images` (`image_collection: femboy`) with optional social metadata. The reply has author-only buttons for 3 minutes |
+| `random_femboy` | Everyone | Shows a random saved femboy image with optional social metadata |
+| `random_femboy list` | Manage Messages (guild) | Browses numbered images in `_id` order with **Trước** and **Sau**. **Xóa** opens a confirmation for the displayed image |
+| `random_femboy delete <number>` | Manage Messages (guild) | Previews the image at that number in the current list. **Xác nhận xóa** deletes its MongoDB document |
 
 **Module:** `cogs.cotd.random_femboy`
 
-**Danh sách** opens that collection in `_id` order, with **Trước** and **Sau**. **Xóa** asks for confirmation, then deletes that Mongo document. The original Discord attachment is left in place. Only the member who ran the command can press the buttons. An empty collection replies `Hiện không có hình femboy nào được lưu trong cơ sở dữ liệu.`
+The commands read from `images` with `image_collection: femboy`. The list starts at
+1, and numbers can change when the collection changes. Check the preview before
+confirming. Deleting from the list displays the image now at that position, or
+the last available image. The list and confirmation buttons are available to
+the member who ran the command for three minutes.
 
 ---
 
@@ -791,7 +797,7 @@ bot_status, bot_status set, bot_status show, bot_status reset
 setup, setup check
 triggerreply, triggerreply add, triggerreply update, triggerreply list, triggerreply remove
 afk, afk dynamic, afk time, afk clear, afk check
-random_femboy
+random_femboy, random_femboy list, random_femboy delete
 daily, user_balance, user_transactions, add_tc, remove_tc, set_tc, check_tc
 shop, shop buy, shop inventory, shop use, shop unequip, shop add_role, shop add_badge, shop add_custom_role, shop add_custom_room, shop remove
 tutien, tutien batdau, tutien thucong, tutien huong, tutien dotpha,
