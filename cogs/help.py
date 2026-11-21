@@ -228,7 +228,10 @@ HELP_TOPICS = (
                 entries=(
                     _entry(
                         "random_femboy",
-                        "Xem ảnh ngẫu nhiên và metadata từ bộ sưu tập femboy.",
+                        (
+                            "Ảnh ngẫu nhiên từ bộ femboy. Nút Danh sách để duyệt; "
+                            "nút Xóa (Quản lý tin nhắn) gỡ sau khi xác nhận."
+                        ),
                     ),
                     _entry(
                         "vote",

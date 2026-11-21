@@ -141,7 +141,7 @@ tfvn_bot/
     │   ├── update_custom_role.py   Booster custom role edits
     │   ├── create_custom_room.py   Booster private voice-room creation
     │   └── janitor_unboosted.py    Scheduled cleanup after boosts expire
-    ├── cotd/random_femboy.py       Random saved image and social metadata lookup
+    ├── cotd/random_femboy.py       Random saved image, button list, and confirmed delete
     ├── cultivation/
     │   ├── __init__.py             Cultivation package marker
     │   ├── cultivation.py          Tiên Lộ commands, dashboard, and atomic persistence

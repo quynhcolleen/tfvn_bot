@@ -161,9 +161,11 @@ No user commands. Event listeners only:
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `random_femboy` | Everyone | Random image from the `images` collection (`image_collection: femboy`) with optional social metadata |
+| `random_femboy` | Everyone; delete needs Manage Messages | Random image from `images` (`image_collection: femboy`) with optional social metadata. The reply has author-only buttons for 3 minutes |
 
 **Module:** `cogs.cotd.random_femboy`
+
+**Danh sách** opens that collection in `_id` order, with **Trước** and **Sau**. **Xóa** asks for confirmation, then deletes that Mongo document. The original Discord attachment is left in place. Only the member who ran the command can press the buttons. An empty collection replies `Hiện không có hình femboy nào được lưu trong cơ sở dữ liệu.`
 
 ---
 
