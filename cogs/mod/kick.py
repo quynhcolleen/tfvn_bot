@@ -15,10 +15,8 @@ from cogs.mod._interaction_ui import (
     COMMON_REASON_CONFIG,
     ActionResult,
     ConfigurableModerationView,
-    PrefixModerationContext,
     WorkflowSpec,
     WorkflowTarget,
-    run_prefix_action,
 )
 from cogs.mod._reply_target import (
     ReplyTargetError,
@@ -87,7 +85,7 @@ class KickCog(commands.Cog):
 
     async def _submit_kick(
         self,
-        interaction: discord.Interaction | PrefixModerationContext,
+        interaction: discord.Interaction,
         request: KickRequest,
     ) -> ActionResult:
         guild = interaction.guild
@@ -143,7 +141,7 @@ class KickCog(commands.Cog):
 
     @commands.command(
         name="kick",
-        help="Kick member trực tiếp; reply không kèm đối số để mở bảng kick.",
+        help="Mở bảng xác nhận kick bằng mention hoặc reply tin nhắn.",
         cooldown_after_parsing=True,
     )
     @commands.guild_only()
@@ -180,31 +178,17 @@ class KickCog(commands.Cog):
             )
             return
 
-        if ctx.message.reference is None:
-            await run_prefix_action(
-                ctx,
-                self._submit_kick,
-                KickRequest(member.id, clean_case_reason(reason)),
-            )
-            return
-
         denial = kick_target_denial(ctx.guild, ctx.author, member)
         if denial is not None:
             await ctx.reply(denial, mention_author=False)
             return
-
-        async def submitter(
-            interaction: discord.Interaction,
-            request: KickRequest,
-        ) -> ActionResult:
-            return await self._submit_kick(interaction, request)
 
         view = ConfigurableModerationView(
             spec=KICK_WORKFLOW_SPEC,
             author_id=ctx.author.id,
             guild_id=ctx.guild.id,
             target=WorkflowTarget(member.id, str(member)),
-            submitter=submitter,
+            submitter=self._submit_kick,
             request_builder=lambda _values, selected_reason: KickRequest(
                 member.id,
                 clean_case_reason(selected_reason),
@@ -233,7 +217,7 @@ class KickCog(commands.Cog):
             return
         if isinstance(error, commands.CommandOnCooldown):
             await ctx.reply(
-                f"Hãy thử kick lại sau {error.retry_after:.1f} giây.",
+                f"Hãy thử mở bảng kick lại sau {error.retry_after:.1f} giây.",
                 mention_author=False,
             )
             return

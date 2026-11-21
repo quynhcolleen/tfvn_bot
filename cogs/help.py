@@ -1129,14 +1129,12 @@ HELP_TOPICS = (
                 entries=(
                     _entry(
                         "kick",
-                        "Mention kick ngay; reply mở bảng — Kick Members.",
-                        "kick [@user] [lý do] · reply + kick",
+                        "Chọn lý do và xác nhận kick — Kick Members.",
+                        "kick @user [lý do] · reply + kick",
                     ),
                     _entry(
                         "ban",
-                        (
-                            "Mention ban ngay, xóa tin 24 giờ; reply mở tùy chọn — Ban Members."
-                        ),
+                        "Chọn thời gian xóa tin, lý do và xác nhận ban — Ban Members.",
                         "ban @user [lý do] · reply + ban",
                     ),
                     _entry(

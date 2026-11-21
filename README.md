@@ -339,12 +339,13 @@ This table is only an overview. The in-Discord dropdown and [FUNCTIONS.md](FUNCT
 provide the complete user-facing catalog; each module under `cogs/` remains the
 implementation source of truth.
 
-Moderation commands retain their direct argument forms alongside the UI:
+Several moderation commands offer direct argument forms alongside the UI.
 `!tf purge 5` immediately deletes the five latest messages before the command,
-while `!tf purge` opens the count form and confirmation. Other complete commands,
+while `!tf purge` opens the count form and confirmation. Other direct forms,
 such as `!tf timeout @member 10` and `!tf nickchange @member New Name`, also run
 directly. Omitting a required value or using an argument-free member reply keeps
-the guided workflow. Both modes apply the same permission and validation checks.
+the guided workflow. Ban and kick always require confirmation for mentions and
+replies.
 
 ## Community systems
 
@@ -489,18 +490,16 @@ guild-scoped numbered case. Moderators can use:
 Reason and status edits retain an edit history. Status can be `open`,
 `resolved`, `appealed`, or `void`.
 
-Every state-changing moderation command except the intentionally unchanged
-`verified` / `unverified` staff workflow now ends with an explicit Yes/No guard.
+Guided moderation workflows end with an explicit Yes/No confirmation.
 Members can drop their own verified/NSFW-access role with `self_unverified`;
 that command requires Yes/No confirmation, and cancel or timeout means they
 must run it again. After they confirm, they have to ask staff (`verified`) to
 get the role back.
 Single-member actions can target a mention or the author of a same-channel reply;
 reply mode is argument-free so malformed input cannot silently change the target.
-Discord and database mutations happen only after the moderator completes the
-action-specific form and confirms, at which point permissions, hierarchy, target
-state, and selected resources are checked again. Message cleanup is anchored
-before the invocation message so later UI/chat traffic does not change its scope.
+When a moderator confirms a form, the bot checks permissions, hierarchy, target
+state, and selected resources again before applying the action. Message cleanup
+is anchored before the invocation so later UI/chat traffic does not change its scope.
 
 The unban UI can optionally create a unique one-use invite valid for seven days.
 The bot tries to DM it to the unbanned user and otherwise shows it privately to

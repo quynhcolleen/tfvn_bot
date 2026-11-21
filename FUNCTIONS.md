@@ -656,19 +656,20 @@ estimates from the bundled catalog.
 
 ## Moderation
 
-Complete legacy arguments execute immediately through the same permission,
-hierarchy, validation, and audit checks as the UI. For example, `!tf purge 5`
-deletes the five latest messages before the command; `!tf purge` opens the form.
+Commands with a direct form use the same permission, hierarchy, validation,
+and audit checks as the UI. `!tf purge 5` deletes the five latest messages before
+the command. `!tf purge` opens the form.
 Argument-free replies keep the guided member workflow. Commands requiring a
 value (such as timeout minutes, a nickname, or a role) open the UI when it is
-omitted. Reply workflows do not accept extra arguments.
+omitted. Reply workflows take only the command name. A reason supplied with
+`ban @user` or `kick @user` appears in the reason picker.
 
 ### Member actions
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `kick [@user] [reason]` | Kick Members | Explicit member kicks immediately; argument-free reply opens reason and confirmation UI; records case |
-| `ban [@user] [reason]` | Ban Members | Explicit member bans immediately with the legacy 24-hour message deletion default; argument-free reply opens the 0–168-hour deletion, reason, and confirmation UI; records case |
+| `kick [@user] [reason]` | Kick Members | Mention a member or reply to their message to choose a reason and confirm the kick. Records a case on success |
+| `ban [@user] [reason]` | Ban Members | Mention a member or reply to their message to choose a 0–168-hour message deletion window and reason, then confirm the ban. Records a case on success |
 | `unban <user_id\|@user> [reason]` | Ban Members | Explicit ID/mention unbans immediately without a reinvite. Argument-free reply opens the optional unique one-use 7-day reinvite, reason, and confirmation UI. Reinviting requires moderator and bot Create Invite in a public rules/welcome/system/command channel; the invite is DMed or returned privately. Records case |
 | `softban [@user] [reason]` | Ban Members | Explicit member immediately replaces eligible roles with Tù ngay; argument-free reply opens UI; stores previous roles and records case |
 | `unsoftban [@user] [reason]` | Ban Members | Explicit member immediately restores saved roles; argument-free reply opens UI; records case |

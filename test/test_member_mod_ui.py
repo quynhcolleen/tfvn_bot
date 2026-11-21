@@ -267,43 +267,47 @@ class TestMemberModerationCommands(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("không kèm đối số", ctx.reply.await_args.args[0])
         guild.fetch_member.assert_not_awaited()
 
-    async def test_reply_kick_waits_for_confirmation(self) -> None:
-        guild, moderator, target, channel, _, _ = make_fixture()
-        bot = SimpleNamespace()
-        cog = KickCog(bot)
-        ctx = make_context(
-            guild,
-            moderator,
-            channel,
-            reference=make_reply_reference(guild, channel, target),
-        )
+    async def test_kick_mention_and_reply_wait_for_confirmation(self) -> None:
+        for reply, reason in ((True, None), (False, None), (False, "repeated spam")):
+            with self.subTest(reply=reply, reason=reason):
+                guild, moderator, target, channel, _, _ = make_fixture()
+                cog = KickCog(SimpleNamespace())
+                reference = (
+                    make_reply_reference(guild, channel, target) if reply else None
+                )
+                ctx = make_context(guild, moderator, channel, reference=reference)
 
-        await cog.kick_member.callback(cog, ctx)
-        view = ctx.reply.await_args.kwargs["view"]
-        self.assertEqual(view.step, "reason")
-        target.kick.assert_not_awaited()
+                with patch(
+                    "cogs.mod.kick.record_case", new_callable=AsyncMock, return_value=12
+                ) as record_case:
+                    await cog.kick_member.callback(
+                        cog, ctx, None if reply else target, reason=reason
+                    )
+                    view = ctx.reply.await_args.kwargs["view"]
+                    self.assertEqual(view.target.id, target.id)
+                    self.assertEqual(view.step, "reason")
+                    self.assertEqual(view.initial_reason, reason)
+                    target.kick.assert_not_awaited()
 
-        reason_select = next(
-            item for item in view.children if isinstance(item, discord.ui.Select)
-        )
-        preset = view.spec.reason.presets[0]
-        reason_select._values = [preset.key]
-        await reason_select.callback(make_interaction(guild, moderator))
-        self.assertEqual(view.step, "confirm")
-        target.kick.assert_not_awaited()
+                    reason_select = next(
+                        item for item in view.children
+                        if isinstance(item, discord.ui.Select)
+                    )
+                    preset = view.spec.reason.presets[0]
+                    reason_select._values = [preset.key if reason is None else "provided"]
+                    await reason_select.callback(make_interaction(guild, moderator))
+                    self.assertEqual(view.step, "confirm")
+                    target.kick.assert_not_awaited()
+                    record_case.assert_not_awaited()
 
-        with patch(
-            "cogs.mod.kick.record_case",
-            new_callable=AsyncMock,
-            return_value=12,
-        ):
-            await view.children[0].callback(make_interaction(guild, moderator))
+                    await view.children[0].callback(make_interaction(guild, moderator))
 
-        guild.fetch_member.assert_awaited_once_with(target.id)
-        target.kick.assert_awaited_once_with(
-            reason=f"{preset.reason} (Requested by moderator)"
-        )
-        self.assertTrue(view.completed)
+                guild.fetch_member.assert_awaited_once_with(target.id)
+                target.kick.assert_awaited_once_with(
+                    reason=f"{reason or preset.reason} (Requested by moderator)"
+                )
+                record_case.assert_awaited_once()
+                self.assertTrue(view.completed)
 
     async def test_timeout_with_duration_runs_directly(self) -> None:
         guild, moderator, target, channel, _, _ = make_fixture()
@@ -357,7 +361,6 @@ class TestMemberModerationCommands(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_member_runs_legacy_action_and_preserves_reason(self) -> None:
         cases = (
-            (KickCog, KickCog.kick_member, "kick", "Không có lý do cụ thể"),
             (MuteCog, MuteCog.mute_member, "add_roles", "Không có lý do cụ thể"),
             (MuteCog, MuteCog.unmute_member, "remove_roles", "Moderator removed mute"),
             (TimeoutCog, TimeoutCog.untimeout, "timeout", "Moderator removed timeout"),
@@ -411,27 +414,17 @@ class TestMemberModerationCommands(unittest.IsolatedAsyncioTestCase):
                             f"{expected_reason} (Requested by moderator)",
                         )
 
-    async def test_direct_kick_rechecks_permissions_and_target_hierarchy(self) -> None:
-        for blocked_by in ("permission", "hierarchy", "lock"):
-            with self.subTest(blocked_by=blocked_by):
-                guild, moderator, target, channel, _, _ = make_fixture()
-                cog = KickCog(SimpleNamespace())
-                ctx = make_context(guild, moderator, channel)
-                if blocked_by == "permission":
-                    moderator.guild_permissions.kick_members = False
-                elif blocked_by == "hierarchy":
-                    refreshed = FakeMember(guild, target.id, 101, name="promoted-target")
-                    guild.fetch_member.return_value = refreshed
-                else:
-                    cog._active_targets.add((guild.id, target.id))
+    async def test_explicit_kick_rejects_equal_role_before_opening_workflow(self) -> None:
+        guild, moderator, target, channel, _, _ = make_fixture()
+        target.top_role = moderator.top_role
+        cog = KickCog(SimpleNamespace())
+        ctx = make_context(guild, moderator, channel)
 
-                with patch("cogs.mod.kick.record_case", new_callable=AsyncMock) as record_case:
-                    await cog.kick_member.callback(cog, ctx, target)
+        await cog.kick_member.callback(cog, ctx, target)
 
-                self.assertNotIn("view", ctx.reply.await_args.kwargs)
-                target.kick.assert_not_awaited()
-                guild.fetch_member.return_value.kick.assert_not_awaited()
-                record_case.assert_not_awaited()
+        self.assertNotIn("view", ctx.reply.await_args.kwargs)
+        guild.fetch_member.assert_not_awaited()
+        target.kick.assert_not_awaited()
 
     async def test_live_permission_loss_blocks_workflow(self) -> None:
         guild, moderator, target, channel, _, _ = make_fixture()
@@ -458,7 +451,9 @@ class TestMemberModerationCommands(unittest.IsolatedAsyncioTestCase):
 class TestMemberModerationSubmission(unittest.IsolatedAsyncioTestCase):
     async def test_kick_refetches_and_rechecks_bot_hierarchy(self) -> None:
         guild, moderator, target, _, _, _ = make_fixture()
-        target.top_role = FakeRole(50, 101, name="too-high")
+        moderator.top_role = FakeRole(42, 120, name="moderator")
+        promoted = FakeMember(guild, target.id, 101, name="promoted-target")
+        guild.fetch_member.return_value = promoted
         cog = KickCog(SimpleNamespace())
 
         with patch("cogs.mod.kick.record_case", new_callable=AsyncMock) as record_case:
@@ -469,7 +464,9 @@ class TestMemberModerationSubmission(unittest.IsolatedAsyncioTestCase):
 
         guild.fetch_member.assert_awaited_once_with(target.id)
         self.assertFalse(result.completed)
+        self.assertIn("Role cao nhất của bot", result.message)
         target.kick.assert_not_awaited()
+        promoted.kick.assert_not_awaited()
         record_case.assert_not_awaited()
 
     async def test_mute_and_unmute_preserve_cases(self) -> None:
