@@ -167,11 +167,12 @@ No user commands. Event listeners only:
 
 **Module:** `cogs.cotd.random_femboy`
 
-The commands read from `images` with `image_collection: femboy`. The list starts at
-1, and numbers can change when the collection changes. Check the preview before
-confirming. Deleting from the list displays the image now at that position, or
-the last available image. The list and confirmation buttons are available to
-the member who ran the command for three minutes.
+The commands read from `images` with `image_collection: femboy` and display the
+photo inside the embed. Discord refreshes attachment URLs from their base URL.
+The list starts at 1, and numbers can change when the collection changes. Check
+the preview before confirming. Deleting from the list displays the image now at
+that position, or the last available image. The list and confirmation buttons
+are available to the member who ran the command for three minutes.
 
 ---
 
@@ -599,7 +600,7 @@ Duration range: 10 seconds–30 days; max 20 winners. Empty `giveaway` opens a D
 | `big_speaker <size> <message>` | `loa`, `speaker` | Everyone (guild) | Re-speak a message in large Discord markdown. **`size` is 1–6**; TC cost by size: **1 / 2 / 5 / 10 / 20 / 50**. Sizes 5–6 add separators; 6 is bold H1. Mentions: user only; strips `@everyone`, `@here`, role pings. 30s cooldown |
 | `random_member <@member\|@role>` | — | Everyone | Pick a random member (from role members if a role is given) |
 | `lunch [budget] [chay]` | `antrua`, `what_should_i_have_lunch_today` | Everyone | Open an owner-only lunch picker with budget and vegetarian filters, a Genshin wish GIF, and a food-image reveal; 3s command cooldown |
-| `save_image <collection> [key value ...]` | — | Manage Messages | Persist attached images + optional metadata pairs to Mongo (`images`) |
+| `save_image <collection> [key value ...]` | — | Manage Messages | Store Discord attachment references and optional metadata in MongoDB (`images`) |
 
 **Module:** `cogs.utils.*`
 

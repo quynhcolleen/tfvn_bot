@@ -22,10 +22,12 @@ from cogs.cotd.random_femboy import (
     build_femboy_embed,
     clamp_index,
     has_manage_messages,
-    message_content,
     metadata_field_value,
 )
 
+
+ATTACHMENT_URL = "https://cdn.discordapp.com/attachments/1/20/2.png"
+SIGNED_ATTACHMENT_URL = f"{ATTACHMENT_URL}?ex=65d903de&is=65c68ede&hm=sample"
 
 DOCS = [
     {
@@ -49,7 +51,7 @@ DOCS = [
     {
         "_id": 20,
         "image_collection": "femboy",
-        "url": "https://cdn.example/2.png",
+        "url": SIGNED_ATTACHMENT_URL,
         "metadata": {
             "fb": "https://fb.example/2",
             "ig": "  ",
@@ -165,8 +167,6 @@ class TestFemboyHelpers(unittest.TestCase):
         self.assertIsNone(metadata_field_value("  "))
         self.assertEqual(metadata_field_value("x" * 1024), "x" * 1024)
         self.assertEqual(metadata_field_value("x" * 1025), "x" * 1021 + "...")
-        self.assertEqual(message_content({"url": " https://cdn.example/a.png "}), "https://cdn.example/a.png")
-        self.assertEqual(message_content({"url": ""}), NO_URL_MESSAGE)
         self.assertIsNone(clamp_index(0, 0))
         self.assertEqual(clamp_index(-4, 3), 0)
         self.assertEqual(clamp_index(8, 3), 2)
@@ -181,10 +181,26 @@ class TestFemboyHelpers(unittest.TestCase):
             ["📘 Facebook", "❌ X"],
         )
         self.assertEqual(embed.fields[0].value, "https://fb.example/2")
+        self.assertEqual(embed.image.url, ATTACHMENT_URL)
         self.assertIn("Ảnh 2/3", embed.footer.text or "")
         self.assertEqual(embed.color.value, 0xFF69B4)
 
         self.assertEqual(build_femboy_embed({"metadata": "nope"}).fields, [])
+
+    def test_embed_preserves_query_parameters_for_external_images(self) -> None:
+        url = "https://cdn.example/a.png?width=400&token=sample"
+        embed = build_femboy_embed({"url": f" {url} "})
+        self.assertEqual(embed.image.url, url)
+
+    def test_embed_can_use_a_saved_discord_proxy_url(self) -> None:
+        proxy_url = SIGNED_ATTACHMENT_URL.replace("cdn.discordapp.com", "media.discordapp.net")
+        embed = build_femboy_embed({"url": "", "proxy_url": proxy_url})
+        self.assertEqual(embed.image.url, ATTACHMENT_URL)
+
+    def test_missing_image_url_keeps_the_confirmation_description(self) -> None:
+        embed = build_femboy_embed({"url": "not a URL"}, description="Xác nhận xóa")
+        self.assertIsNone(embed.image.url)
+        self.assertEqual(embed.description, f"Xác nhận xóa\n{NO_URL_MESSAGE}")
 
 
 class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
@@ -227,8 +243,9 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
             ctx = await self.invoke("", manage_messages=False, in_guild=False)
 
         sent = ctx.send.await_args
-        self.assertEqual(sent.args, ("https://cdn.example/2.png",))
+        self.assertEqual(sent.args, ())
         embed = sent.kwargs["embed"]
+        self.assertEqual(embed.image.url, ATTACHMENT_URL)
         self.assertEqual([field.name for field in embed.fields], ["📘 Facebook", "❌ X"])
         self.assertIsNone(embed.footer.text)
         self.assertNotIn("view", sent.kwargs)
@@ -237,7 +254,7 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
         ctx = await self.invoke("list")
         sent = ctx.send.await_args
         view = sent.kwargs["view"]
-        self.assertEqual(sent.args, ("https://cdn.example/1.png",))
+        self.assertEqual(sent.kwargs["embed"].image.url, "https://cdn.example/1.png")
         self.assertIn("Ảnh 1/3", sent.kwargs["embed"].footer.text)
         self.assertEqual(button_labels(view), ["Trước", "Sau", "Xóa"])
         self.assertTrue(view.prev_button.disabled)
@@ -245,10 +262,8 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
 
         interaction = make_interaction()
         await view.next_button.callback(interaction)
-        self.assertEqual(
-            interaction.response.edit_message.await_args.kwargs["content"],
-            "https://cdn.example/2.png",
-        )
+        self.assertIsNone(interaction.response.edit_message.await_args.kwargs["content"])
+        self.assertEqual(edited_embed(interaction).image.url, ATTACHMENT_URL)
         self.assertIn("Ảnh 2/3", edited_embed(interaction).footer.text)
         self.assertFalse(view.prev_button.disabled)
         self.assertFalse(view.next_button.disabled)
@@ -292,7 +307,7 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
         await browser.delete_button.callback(requested)
         preview = requested.response.edit_message.await_args.kwargs
         confirmation = preview["view"]
-        self.assertEqual(preview["content"], "https://cdn.example/2.png")
+        self.assertEqual(preview["embed"].image.url, ATTACHMENT_URL)
         self.assertEqual(button_labels(confirmation), ["Xác nhận xóa", "Hủy"])
         self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2, 20])
         self.assertNotIn(browser, self.cog._views)
@@ -303,7 +318,7 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([doc["_id"] for doc in self.images.docs], [30, 2])
         self.assertIn(DELETED_NOTICE, restored["embed"].description)
         self.assertIn("Ảnh 1/1", restored["embed"].footer.text)
-        self.assertEqual(restored["content"], "https://cdn.example/3.png")
+        self.assertEqual(restored["embed"].image.url, "https://cdn.example/3.png")
         self.assertEqual(button_labels(restored["view"]), ["Trước", "Sau", "Xóa"])
         self.assertIs(restored["view"].message, browser.message)
         self.assertNotIn(confirmation, self.cog._views)
@@ -320,7 +335,7 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
         cancelled = make_interaction()
         await confirmation.cancel_button.callback(cancelled)
         restored = cancelled.response.edit_message.await_args.kwargs
-        self.assertEqual(restored["content"], "https://cdn.example/2.png")
+        self.assertEqual(restored["embed"].image.url, ATTACHMENT_URL)
         self.assertIn("Ảnh 2/3", restored["embed"].footer.text)
         self.assertEqual(self.images.docs, DOCS)
 
@@ -471,7 +486,7 @@ class TestFemboyCommands(unittest.IsolatedAsyncioTestCase):
         ctx = await self.invoke("delete 2")
         sent = ctx.send.await_args
         view = sent.kwargs["view"]
-        self.assertEqual(sent.args, ("https://cdn.example/2.png",))
+        self.assertEqual(sent.kwargs["embed"].image.url, ATTACHMENT_URL)
         self.assertEqual(sent.kwargs["embed"].title, "Xóa ảnh số 2?")
         self.assertEqual(sent.kwargs["embed"].color.value, 0xE74C3C)
         self.assertEqual(button_labels(view), ["Xác nhận xóa", "Hủy"])

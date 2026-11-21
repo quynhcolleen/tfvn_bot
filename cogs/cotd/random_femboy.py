@@ -3,6 +3,7 @@
 import logging
 import random
 from typing import Any
+from urllib.parse import urlsplit
 
 import discord
 from discord.ext import commands
@@ -17,6 +18,12 @@ FEMBOY_PINK = 0xFF69B4
 DELETE_RED = 0xE74C3C
 NO_MENTIONS = discord.AllowedMentions.none()
 FEMBOY_QUERY: dict[str, str] = {"image_collection": FEMBOY_COLLECTION}
+DISCORD_ATTACHMENT_HOSTS = {
+    "cdn.discordapp.com",
+    "cdn.discordapp.net",
+    "media.discordapp.com",
+    "media.discordapp.net",
+}
 
 EMPTY_MESSAGE = "Hiện không có hình femboy nào được lưu trong cơ sở dữ liệu."
 DB_ERROR = "Không đọc được cơ sở dữ liệu. Hãy thử lại sau."
@@ -57,12 +64,29 @@ def metadata_field_value(value: Any) -> str | None:
     return text
 
 
-def message_content(image: dict[str, Any]) -> str:
-    """Use the saved URL so Discord previews the image."""
-    url = image.get("url")
-    if isinstance(url, str) and url.strip():
-        return url.strip()
-    return NO_URL_MESSAGE
+def image_embed_url(image: dict[str, Any]) -> str | None:
+    """Use the base CDN URL so Discord can refresh its signature for the embed."""
+    for key in ("url", "proxy_url"):
+        value = image.get(key)
+        if not isinstance(value, str):
+            continue
+        url = value.strip()
+        try:
+            parsed = urlsplit(url)
+            host = parsed.hostname
+        except ValueError:
+            continue
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not host
+            or parsed.username is not None
+            or any(character.isspace() for character in url)
+        ):
+            continue
+        if host in DISCORD_ATTACHMENT_HOSTS and parsed.path.startswith("/attachments/"):
+            return f"https://cdn.discordapp.com{parsed.path}"
+        return url
+    return None
 
 
 def build_femboy_embed(
@@ -70,12 +94,19 @@ def build_femboy_embed(
     *,
     index: int | None = None,
     total: int | None = None,
+    description: str | None = None,
 ) -> discord.Embed:
-    """Build the metadata embed with an optional page number."""
+    """Embed the saved photo and its metadata with an optional page number."""
     embed = discord.Embed(
         title="Thông tin thêm về femboy này",
+        description=description,
         color=FEMBOY_PINK,
     )
+    url = image_embed_url(image)
+    if url is not None:
+        embed.set_image(url=url)
+    else:
+        embed.description = f"{description}\n{NO_URL_MESSAGE}" if description else NO_URL_MESSAGE
     metadata = image.get("metadata")
     if isinstance(metadata, dict):
         for key, label in SOCIAL_FIELDS:
@@ -91,9 +122,8 @@ def build_femboy_embed(
 
 def build_delete_embed(image: dict[str, Any], number: int) -> discord.Embed:
     """Preview the saved image selected for deletion."""
-    embed = build_femboy_embed(image)
+    embed = build_femboy_embed(image, description=CONFIRM_DESCRIPTION)
     embed.title = f"Xóa ảnh số {number}?"
-    embed.description = CONFIRM_DESCRIPTION
     embed.color = DELETE_RED
     embed.set_footer(text=FOOTER_HINT)
     return embed
@@ -231,7 +261,7 @@ class _FemboyView(discord.ui.View):
         self,
         interaction: discord.Interaction,
         *,
-        content: str,
+        content: str | None,
         embed: discord.Embed | None,
         view: discord.ui.View | None,
         failure_notice: str = UPDATE_ERROR,
@@ -267,13 +297,12 @@ class _FemboyView(discord.ui.View):
         interaction: discord.Interaction,
         replacement: "_FemboyView",
         *,
-        content: str,
         embed: discord.Embed,
         failure_notice: str = UPDATE_ERROR,
     ) -> bool:
         if not await self._edit(
             interaction,
-            content=content,
+            content=None,
             embed=embed,
             view=replacement,
             failure_notice=failure_notice,
@@ -348,7 +377,6 @@ class FemboyBrowserView(_FemboyView):
             await self._replace(
                 interaction,
                 confirmation,
-                content=message_content(self.image),
                 embed=build_delete_embed(self.image, self.index + 1),
             )
         finally:
@@ -374,7 +402,7 @@ class FemboyBrowserView(_FemboyView):
             self._update_buttons(index, total)
             updated = await self._edit(
                 interaction,
-                content=message_content(image),
+                content=None,
                 embed=build_femboy_embed(image, index=index, total=total),
                 view=self,
             )
@@ -459,13 +487,10 @@ class FemboyDeleteView(_FemboyView):
             index=index,
             total=total,
         )
-        embed = build_femboy_embed(image, index=index, total=total)
-        embed.description = notice
         if not await self._replace(
             interaction,
             browser,
-            content=message_content(image),
-            embed=embed,
+            embed=build_femboy_embed(image, index=index, total=total, description=notice),
             failure_notice=f"{notice}\n{UPDATE_ERROR}",
         ):
             self._close()
@@ -500,7 +525,6 @@ class RandomFemboyCog(commands.Cog):
             return
 
         await ctx.send(
-            message_content(image),
             embed=build_femboy_embed(image),
             allowed_mentions=NO_MENTIONS,
         )
@@ -529,7 +553,6 @@ class RandomFemboyCog(commands.Cog):
             total=total,
         )
         message = await ctx.send(
-            message_content(image),
             embed=build_femboy_embed(image, index=index, total=total),
             view=view,
             allowed_mentions=NO_MENTIONS,
@@ -582,7 +605,6 @@ class RandomFemboyCog(commands.Cog):
             image_id=image_id,
         )
         view.message = await ctx.send(
-            message_content(image),
             embed=build_delete_embed(image, number),
             view=view,
             allowed_mentions=NO_MENTIONS,
