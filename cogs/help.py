@@ -1085,6 +1085,13 @@ HELP_TOPICS = (
             ),
             HelpSection(
                 name="An toàn & bảo trì",
+                entries=(
+                    _entry(
+                        "mod_logs",
+                        "Bật, tắt hoặc xem nhật ký kiểm duyệt của server — Admin.",
+                        "mod_logs [on|off]",
+                    ),
+                ),
                 note=(
                     "• Bộ lọc từ cấm ghi log, cảnh cáo và xóa tin vi phạm.\n"
                     "• Nhật ký Discord lưu hoạt động server vào MongoDB. Admin có thể đặt kênh riêng "

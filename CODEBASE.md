@@ -372,6 +372,11 @@ MongoDB collections are created lazily. Major groups are:
   from the live guild settings and rechecks access. Failed deliveries and queue
   overflow are counted in `bot.log`.
 
+  `mod_logs.py` owns `mod_logs [on|off]` and stores one boolean `enabled` value
+  per guild in `mod_log_config`, keyed by guild `_id`. Logging defaults to on
+  when the guild has no record. The cog loads saved preferences before recording
+  events. Both delivery workers check the current preference before each batch.
+
   Available Gateway dispatches cover messages, pins, reactions, polls, typing,
   presence, guild changes, channels and overwrites, threads, roles, members,
   bans, audit entries, voice and stages, invites, scheduled events, AutoMod,

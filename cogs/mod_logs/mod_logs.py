@@ -18,18 +18,21 @@ from cogs.mod_logs._channel import resolve_mod_log_channel
 from cogs.mod_logs._embeds import embed_batches, event_embed
 from cogs.mod_logs._event_flags import CHANNEL_EVENT_FLAGS, DATABASE_EVENT_FLAGS
 from cogs.mod_logs._events import AUDIT_EVENT, ModerationEvent, capture_event
-from cogs.settings._guild_variables import MOD_LOG_CHANNEL, get_guild_variable
+from cogs.settings._guild_variables import MOD_LOG_CHANNEL, get_guild_variable, valid_guild_id
 
 
 logger = logging.getLogger(__name__)
 MOD_LOG_COLLECTION = "mod_logs"
+MOD_LOG_CONFIG_COLLECTION = "mod_log_config"
 _DATABASE_QUEUE_SIZE = 2048
 _CHANNEL_QUEUE_SIZE = 1024
 _BATCH_SIZE = 100
 _BATCH_DELAY = 0.75
 _DATABASE_TIMEOUT = 5
+_CONFIG_RETRY_DELAY = 30
 _CHANNEL_TIMEOUT = 15
 _SHUTDOWN_TIMEOUT = 5
+_MOD_LOG_USAGE = "Dùng `mod_logs off` để tắt hoặc `mod_logs on` để bật."
 
 Parser = Callable[[dict[str, Any]], None]
 
@@ -38,6 +41,9 @@ class ModerationLogs(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self.collection = bot.db[MOD_LOG_COLLECTION]
+        self._config = bot.db[MOD_LOG_CONFIG_COLLECTION]
+        self._paused_guilds: set[int] | None = None
+        self._config_lock = asyncio.Lock()
         self._queues: dict[str, asyncio.Queue[ModerationEvent]] = {
             "database": asyncio.Queue(maxsize=_DATABASE_QUEUE_SIZE),
             "channel": asyncio.Queue(maxsize=_CHANNEL_QUEUE_SIZE),
@@ -51,6 +57,7 @@ class ModerationLogs(commands.Cog):
         self._next_index_attempt = 0.0
 
     async def cog_load(self) -> None:
+        await self._load_config()
         enabled = {
             name for name in DATABASE_EVENT_FLAGS.keys() | CHANNEL_EVENT_FLAGS.keys()
             if DATABASE_EVENT_FLAGS.get(name) or CHANNEL_EVENT_FLAGS.get(name)
@@ -98,6 +105,62 @@ class ModerationLogs(commands.Cog):
             for destination in self._queues:
                 self._report_overflow(destination)
 
+    def _read_paused_guilds(self) -> set[int]:
+        with timeout(_DATABASE_TIMEOUT):
+            rows = self._config.find({"enabled": False}, {"_id": 1})
+            return {row["_id"] for row in rows if valid_guild_id(row.get("_id"))}
+
+    async def _load_config(self) -> None:
+        try:
+            self._paused_guilds = await asyncio.to_thread(self._read_paused_guilds)
+        except (PyMongoError, OSError) as error:
+            logger.warning("Could not load moderation logging preferences (%s)", type(error).__name__)
+
+    def _logging_enabled(self, guild_id: int) -> bool:
+        return self._paused_guilds is not None and guild_id not in self._paused_guilds
+
+    def _save_logging(self, guild_id: int, enabled: bool) -> None:
+        with timeout(_DATABASE_TIMEOUT):
+            self._config.update_one({"_id": guild_id}, {"$set": {"enabled": enabled}}, upsert=True)
+
+    @commands.command(name="mod_logs")
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def mod_logs(self, ctx: commands.Context, *, mode: str | None = None) -> None:
+        """Bật, tắt hoặc xem trạng thái nhật ký kiểm duyệt của server."""
+        paused_guilds = self._paused_guilds
+        if paused_guilds is None:
+            await ctx.send("❌ Chưa tải được trạng thái nhật ký. Vui lòng thử lại sau.")
+            return
+        guild_id = ctx.guild.id
+        if mode is None:
+            state = "bật" if self._logging_enabled(guild_id) else "tắt"
+            await ctx.send(f"Nhật ký kiểm duyệt của server đang **{state}**.\n{_MOD_LOG_USAGE}")
+            return
+
+        mode = mode.strip().lower()
+        if mode not in {"on", "off"}:
+            await ctx.send(f"❌ {_MOD_LOG_USAGE}")
+            return
+        enabled = mode == "on"
+        # Save and apply concurrent configuration changes in the same order.
+        try:
+            async with self._config_lock:
+                await asyncio.to_thread(self._save_logging, guild_id, enabled)
+                if enabled:
+                    paused_guilds.discard(guild_id)
+                else:
+                    paused_guilds.add(guild_id)
+        except (PyMongoError, OSError) as error:
+            logger.warning(
+                "Could not change moderation logging for guild %s (%s)",
+                guild_id, type(error).__name__,
+            )
+            await ctx.send("❌ Không lưu được trạng thái nhật ký. Vui lòng thử lại sau.")
+            return
+        state = "bật" if enabled else "tắt"
+        await ctx.send(f"✅ Đã {state} nhật ký kiểm duyệt của server trong MongoDB và kênh staff.")
+
     def configure_presence_intent(self) -> None:
         """Request presence before the first Identify when Discord grants access."""
         if not (DATABASE_EVENT_FLAGS.get("PRESENCE_UPDATE")
@@ -125,13 +188,15 @@ class ModerationLogs(commands.Cog):
         return parse
 
     def _capture(self, name: str, payload: dict[str, Any]) -> None:
+        if self._paused_guilds is None:
+            return
         ws = self.bot.ws
         event = capture_event(
             self.bot._connection, name, payload,
             ws.session_id if ws is not None else None,
             ws.sequence if ws is not None else None,
         )
-        if event is None:
+        if event is None or not self._logging_enabled(event.guild_id):
             return
         if name == AUDIT_EVENT and "audit_entry_id" in event.ids:
             self._audit_entries.add(event)
@@ -188,6 +253,9 @@ class ModerationLogs(commands.Cog):
                 self._report_overflow(destination)
 
     async def _run_database(self) -> None:
+        while self._paused_guilds is None:
+            await asyncio.sleep(_CONFIG_RETRY_DELAY)
+            await self._load_config()
         await self._ensure_index()
         await self._run_queue("database", self._deliver_database)
 
@@ -217,13 +285,18 @@ class ModerationLogs(commands.Cog):
         unique_events: dict[str, ModerationEvent] = {}
         for event in events:
             unique_events.setdefault(event.id, event)
-        operations = []
-        for event in unique_events.values():
-            document = event.document(self._audit_entries.for_event(event))
-            event_id = document.pop("_id")
-            operations.append(UpdateOne({"_id": event_id}, {"$setOnInsert": document}, upsert=True))
-
         for attempt in (1, 2):
+            operations = []
+            for event in unique_events.values():
+                if not self._logging_enabled(event.guild_id):
+                    continue
+                document = event.document(self._audit_entries.for_event(event))
+                event_id = document.pop("_id")
+                operations.append(UpdateOne(
+                    {"_id": event_id}, {"$setOnInsert": document}, upsert=True,
+                ))
+            if not operations:
+                return
             try:
                 await asyncio.to_thread(self._upsert_batch, operations)
             except (PyMongoError, OSError) as error:
@@ -243,12 +316,15 @@ class ModerationLogs(commands.Cog):
     async def _deliver_channels(self, events: list[ModerationEvent]) -> None:
         by_guild: dict[int, list[ModerationEvent]] = defaultdict(list)
         for event in events:
-            by_guild[event.guild_id].append(event)
+            if self._logging_enabled(event.guild_id):
+                by_guild[event.guild_id].append(event)
 
         failures = Counter[str]()
         for guild_id, guild_events in by_guild.items():
             embeds = (event_embed(event, self._audit_entries.for_event(event)) for event in guild_events)
             for batch in embed_batches(embeds):
+                if not self._logging_enabled(guild_id):
+                    break
                 guild = self.bot.get_guild(guild_id)
                 channel_id = get_guild_variable(self.bot, guild_id, MOD_LOG_CHANNEL)
                 channel = resolve_mod_log_channel(guild, channel_id) if guild is not None else None

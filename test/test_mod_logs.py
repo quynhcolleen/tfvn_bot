@@ -13,7 +13,7 @@ from pymongo.errors import AutoReconnect
 
 from cogs.mod_logs._embed_labels import EVENT_TITLES
 from cogs.mod_logs._event_flags import CHANNEL_EVENT_FLAGS, DATABASE_EVENT_FLAGS
-from cogs.mod_logs._events import AUDIT_EVENT, LOG_EMBED_FOOTER
+from cogs.mod_logs._events import AUDIT_EVENT, LOG_EMBED_FOOTER, capture_event
 from cogs.settings._guild_variables import MOD_LOG_CHANNEL
 
 
@@ -41,6 +41,21 @@ class ModLogCollection:
         if self.lost_acknowledgement:
             self.lost_acknowledgement = False
             raise AutoReconnect("Lost acknowledgement")
+
+
+class ModLogConfigCollection:
+    def __init__(self):
+        self.enabled = {}
+        self.find = Mock(side_effect=self.find_paused)
+        self.update_one = Mock(side_effect=self.save)
+
+    def find_paused(self, query, projection):
+        assert query == {"enabled": False} and projection == {"_id": 1}
+        return [{"_id": guild_id} for guild_id, enabled in self.enabled.items() if not enabled]
+
+    def save(self, query, update, *, upsert):
+        assert upsert
+        self.enabled[query["_id"]] = update["$set"]["enabled"]
 
 
 def _user(user_id: int) -> dict:
@@ -130,6 +145,7 @@ class TestModLogFlags(unittest.TestCase):
 class TestModerationLogs(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.collection = ModLogCollection()
+        self.log_config = ModLogConfigCollection()
         self.settings_collection = Mock()
         self.settings_collection.find.return_value = []
         intents = discord.Intents.default()
@@ -138,7 +154,11 @@ class TestModerationLogs(unittest.IsolatedAsyncioTestCase):
         self.bot = commands.Bot(command_prefix="!tf ", intents=intents)
         await self.bot.__aenter__()
         self.addAsyncCleanup(self.bot.__aexit__, None, None, None)
-        self.bot.db = {"mod_logs": self.collection, "global_variables": self.settings_collection}
+        self.bot.db = {
+            "mod_logs": self.collection,
+            "mod_log_config": self.log_config,
+            "global_variables": self.settings_collection,
+        }
         state = self.bot._connection
         state.user = discord.ClientUser(state=state, data=_user(BOT_ID))
         state._add_guild(_guild(state, 10, 100))
@@ -184,6 +204,16 @@ class TestModerationLogs(unittest.IsolatedAsyncioTestCase):
 
     def rows(self, name):
         return [row for row in self.collection.rows.values() if row["event_name"] == name]
+
+    async def invoke_log_switch(self, mode: str = "") -> str:
+        message = self.bot._connection.create_message(
+            channel=self.bot.get_channel(100),
+            data=_message(790, 10, 100, content=f"!tf mod_logs {mode}", author=_user(ADMIN_ID)),
+        )
+        ctx = await self.bot.get_context(message)
+        ctx.send = AsyncMock()
+        await self.bot.invoke(ctx)
+        return ctx.send.call_args.args[0]
 
     async def test_default_message_routing_begins_before_ready_or_channel_configuration(self):
         self.bot.global_vars[MOD_LOG_CHANNEL] = "101"
@@ -237,6 +267,84 @@ class TestModerationLogs(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f"<@{USER_ID}>", embed["description"])
             self.assertEqual(len(self.sends), 1)
             self.assertEqual(self.collection.rows, {})
+
+    async def test_mod_log_command_pauses_both_destinations_for_its_guild(self):
+        self.settings.save_variable(10, MOD_LOG_CHANNEL, "101")
+        self.settings.save_variable(20, MOD_LOG_CHANNEL, "201")
+        pending = capture_event(
+            self.bot._connection, "MESSAGE_DELETE", _message(801, 10, 100), "older-session", 1,
+        )
+        self.assertIn("Đã tắt", await self.invoke_log_switch("off"))
+        self.assertEqual(self.log_config.enabled, {10: False})
+        self.cog.log_to_database(pending)
+        self.cog.log_to_channel(pending)
+        await self.dispatch("MESSAGE_CREATE", _message(802, 10, 100))
+        await self.dispatch("MESSAGE_DELETE", _message(803, 10, 100))
+        await self.dispatch("MESSAGE_DELETE", _message(804, 20, 200))
+        await self.flush()
+
+        self.assertEqual(self.rows("MESSAGE_CREATE"), [])
+        self.assertEqual([row["ids"]["message_id"] for row in self.rows("MESSAGE_DELETE")], [804])
+        self.assertEqual([channel for channel, _ in self.sends], [201])
+
+        self.assertIn("Đã bật", await self.invoke_log_switch("on"))
+        await self.dispatch("MESSAGE_CREATE", _message(805, 10, 100))
+        await self.dispatch("MESSAGE_DELETE", _message(806, 10, 100))
+        await self.flush()
+
+        self.assertEqual([row["ids"]["message_id"] for row in self.rows("MESSAGE_CREATE")], [805])
+        self.assertEqual([row["ids"]["message_id"] for row in self.rows("MESSAGE_DELETE")], [804, 806])
+        self.assertEqual([channel for channel, _ in self.sends], [201, 101])
+
+    async def test_mod_log_switch_loads_the_saved_state_without_the_settings_cog(self):
+        self.assertIn("đang **bật**", await self.invoke_log_switch())
+        self.assertEqual(self.log_config.enabled, {})
+        self.assertIn("Đã tắt", await self.invoke_log_switch("OFF"))
+
+        await self.bot.unload_extension(EXTENSION)
+        await self.bot.unload_extension("cogs.settings.variable_setting")
+        del self.bot.guild_vars
+        await self.load_logger()
+        self.assertIn("đang **tắt**", await self.invoke_log_switch())
+        self.assertIn("Dùng", await self.invoke_log_switch("off channel"))
+
+        self.log_config.update_one.side_effect = AutoReconnect("offline")
+        self.assertIn("Không lưu được", await self.invoke_log_switch("on"))
+        self.assertIn("đang **tắt**", await self.invoke_log_switch())
+        await self.dispatch("MESSAGE_CREATE", _message(801, 10, 100))
+        await self.flush()
+        self.assertEqual(self.collection.rows, {})
+        self.assertEqual(self.log_config.enabled, {10: False})
+
+    async def test_mod_log_switch_requires_administrator_and_guild_context(self):
+        for guild_id, administrator, error in (
+            (10, False, commands.MissingPermissions),
+            (None, True, commands.NoPrivateMessage),
+        ):
+            ctx = SimpleNamespace(
+                guild=self.bot.get_guild(guild_id),
+                permissions=discord.Permissions(administrator=administrator),
+            )
+            with self.assertRaises(error):
+                for check in self.cog.mod_logs.checks:
+                    await discord.utils.maybe_coroutine(check, ctx)
+
+    async def test_logger_retries_loading_saved_preferences_before_recording(self):
+        await self.bot.unload_extension(EXTENSION)
+        self.log_config.find.side_effect = [AutoReconnect("offline"), [{"_id": 10}]]
+        with self.assertLogs("cogs.mod_logs.mod_logs", level="WARNING"):
+            await self.load_logger()
+        self.assertIsNone(self.cog._paused_guilds)
+        await self.dispatch("MESSAGE_CREATE", _message(801, 20, 200))
+
+        ready = asyncio.Event()
+        self.cog._ensure_index = AsyncMock(side_effect=ready.set)
+        with patch.object(sys.modules[EXTENSION], "_CONFIG_RETRY_DELAY", 0):
+            await asyncio.wait_for(ready.wait(), timeout=3)
+        await self.dispatch("MESSAGE_CREATE", _message(802, 10, 100))
+        await self.dispatch("MESSAGE_CREATE", _message(803, 20, 200))
+        await self.flush()
+        self.assertEqual([row["ids"]["message_id"] for row in self.rows("MESSAGE_CREATE")], [803])
 
     async def test_prompt_rejects_invalid_channels_and_switches_queued_delivery_live(self):
         self.settings.save_variable(10, MOD_LOG_CHANNEL, "101")

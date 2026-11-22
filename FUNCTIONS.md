@@ -720,6 +720,12 @@ channel receives message changes, audit entries, bans, AutoMod actions, and
 changes to server resources, members, and permissions.
 Administrators select that channel with `!tf setting set_variable MOD_LOG_CHANNEL`.
 
+| Command | Access | Description |
+| --- | --- | --- |
+| `mod_logs [on\|off]` | Administrator, guild only | Resume or pause MongoDB logs and staff posts for this guild. Omit the argument to see the status |
+
+The switch applies immediately and persists across restarts.
+
 Available events cover messages, pins, reactions, polls, typing, presence, guild changes,
 channels and permission overwrites, threads, roles, members, bans, audit entries,
 voice and stages, invites, scheduled events, AutoMod, integrations, webhooks,
@@ -857,7 +863,7 @@ purge, purge_user, clean_before
 slowmode, slowmode check_bypass, slowmode immune, slowmode prominent
 case, case view, case history, case edit, case status, case log_channel
 area51_fire
-setting, setting set_variable, setting get_variable
+setting, setting set_variable, setting get_variable, mod_logs
 ```
 
 **Automatic features:** random bot activity rotation at random 5–15 minute intervals, paused while an Administrator's temporary `bot_status` override is active; welcome and differentiated leave/kick/ban announcements, AFK monitoring, banned-word discipline, booster unboost janitor, birthday announcements, job-reminder and bedtime-reminder loops, bedtime chat replies, giveaway/vote end scheduling, highlight posting when a SFW message reaches `HIGHLIGHT_THRESHOLD` unique non-bot 💀 (Discord-chat PNG to `HIGHLIGHT_CHANNEL`, at most one post per guild every `HIGHLIGHT_MIN_INTERVAL_SECONDS`; Vietnamese congrats reply on the source message; NSFW channels are ignored), Area 51 honeypot, MrBeast photo-dump warnings (same images in another channel; 5th dump / 30s click, 7th dump timeout) and staff decision panel, Lunar New Year greeting, word-game message handling. All departure variants use `BYE_CHANNEL`; View Audit Log permission is required to reliably distinguish kicks from voluntary leaves.

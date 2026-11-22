@@ -494,6 +494,12 @@ Embed Links. The change applies immediately. The bot checks the destination
 again before each send. `!tf setting get_variable MOD_LOG_CHANNEL` shows the
 current value.
 
+Administrators can pause this server's MongoDB moderation logs and staff posts
+with `!tf mod_logs off`. Use `!tf mod_logs on` to resume logging
+or `!tf mod_logs` to check its status. The setting takes effect immediately
+and persists across restarts. Existing records are retained. Writes or posts
+already in progress can finish.
+
 Staff embeds show the action, channel, and members involved. Message edits
 show the available before and after text. Permission changes use permission
 names, and the **ID tham chiếu** field holds IDs for investigation notes.
