@@ -709,7 +709,30 @@ five seconds in both direct commands and UI confirmations.
 | `case history @user [limit]` | Manage Messages | Last 1–10 cases for a member |
 | `case edit <number> [reason]` | Manage Messages | Supplied reason updates immediately; omitted reason opens confirmation UI; refuses stale updates |
 | `case status <number> [open\|resolved\|appealed\|void]` | Manage Messages | Supplied status updates immediately; omitted status opens confirmation UI; refuses stale updates |
-| `case log_channel [#channel]` | Manage Guild | Explicit channel changes the mod-log destination immediately after checking bot send/embed access; omitted channel opens selection and confirmation UI |
+| `case log_channel [#channel]` | Manage Guild | Set the case notification channel after checking bot send/embed access, or omit the channel to open selection and confirmation UI |
+
+### Discord activity logs
+
+`cogs.mod_logs.mod_logs` automatically records enabled guild activity in
+MongoDB `mod_logs`. New message text, individual reactions, poll votes, and app
+interactions are available in MongoDB for investigations. The configured staff
+channel receives message changes, audit entries, bans, AutoMod actions, and
+changes to server resources, members, and permissions.
+Administrators select that channel with `!tf setting set_variable MOD_LOG_CHANNEL`.
+
+Available events cover messages, pins, reactions, polls, typing, presence, guild changes,
+channels and permission overwrites, threads, roles, members, bans, audit entries,
+voice and stages, invites, scheduled events, AutoMod, integrations, webhooks,
+emojis, stickers, soundboard, and guild application activity (interactions,
+command permissions, and entitlements). Staff embeds use Vietnamese action
+titles and clickable channel, member, and message references. Message edits
+show before and after text when available. Bulk deletion embeds show the count
+and affected message IDs. Permission changes list permission names, and audit
+entries show the moderator and reason when Discord supplies them.
+
+`DATABASE_EVENT_FLAGS` and `CHANNEL_EVENT_FLAGS` control routing for each
+Gateway event. Restart after editing them. See [event flags](cogs/mod_logs/_event_flags.py)
+and [moderation log setup](README.md#moderation-logs).
 
 ### Area 51 guard
 
@@ -743,7 +766,7 @@ No user command. On message, if content matches entries in `data/banned_word_lis
 
 ---
 
-## Announcement settings
+## Guild and shared settings
 
 | Command | Access | Description |
 | --- | --- | --- |
@@ -752,12 +775,13 @@ No user command. On message, if content matches entries in `data/banned_word_lis
 | `setting get_variable <NAME>` | Administrator, guild only | Read a guild value or a shared Mongo value |
 
 Guild names are `JOIN_CHANNEL`, `RULE_CHANNEL`, `ROLE_CHANNEL`, `BYE_CHANNEL`,
-`WELCOME_GIF_URL`, `GOODBYE_GIF_URL`, `BANNED_GIF_URL`, and
-`MRBEAST_SCAM_ALERT_CHANNEL`. All eight are `STRING` values scoped to the current
-guild and apply immediately. Their `(guild_id, name)` records are cached in
-`bot.guild_vars[guild_id]`. The alert channel accepts a channel ID or channel
-mention and stores the ID. GIF overrides fall back to bundled images when absent
-or invalid. The same commands also edit the shared settings listed in README,
+`WELCOME_GIF_URL`, `GOODBYE_GIF_URL`, `BANNED_GIF_URL`,
+`MRBEAST_SCAM_ALERT_CHANNEL`, and `MOD_LOG_CHANNEL`. These `STRING` values are scoped
+to the current guild and apply immediately. Their `(guild_id, name)` records are
+cached in `bot.guild_vars[guild_id]`. Both moderation channel settings accept a
+channel ID or mention. `MOD_LOG_CHANNEL` requires a same-server text channel
+hidden from `@everyone` with bot view, send, and embed permissions. Missing or
+invalid GIF overrides use bundled images. The same commands edit the shared settings in README,
 including channels, roles, `BETA_ROLE_IDS`, Area 51 hours, move icons, and NSFW
 GIF URL lists. Shared records have no `guild_id` and update `bot.global_vars`.
 The reply tells the administrator to reload the cog when that feature reads the

@@ -8,10 +8,10 @@ ANNOUNCEMENT_VARIABLES = frozenset({
     "WELCOME_GIF_URL", "GOODBYE_GIF_URL", "BANNED_GIF_URL",
 })
 MRBEAST_SCAM_ALERT_CHANNEL = "MRBEAST_SCAM_ALERT_CHANNEL"
+MOD_LOG_CHANNEL = "MOD_LOG_CHANNEL"
+GUILD_CHANNEL_SETTINGS = frozenset({MRBEAST_SCAM_ALERT_CHANNEL, MOD_LOG_CHANNEL})
 # Keys an administrator can read and write for the current guild.
-GUILD_SETTING_VARIABLES = ANNOUNCEMENT_VARIABLES | frozenset({
-    MRBEAST_SCAM_ALERT_CHANNEL,
-})
+GUILD_SETTING_VARIABLES = ANNOUNCEMENT_VARIABLES | GUILD_CHANNEL_SETTINGS
 
 
 def valid_guild_id(guild_id: object) -> bool:
@@ -27,16 +27,16 @@ def normalize_guild_setting_value(name: str, value: object) -> str:
     stripped = value.strip()
     if not stripped:
         raise ValueError("Guild settings require a nonempty string.")
-    if name != MRBEAST_SCAM_ALERT_CHANNEL:
+    if name not in GUILD_CHANNEL_SETTINGS:
         return stripped
     channel_text = stripped
     if channel_text.startswith("<#") and channel_text.endswith(">"):
         channel_text = channel_text[2:-1]
     if not channel_text.isdigit():
-        raise ValueError("MRBEAST_SCAM_ALERT_CHANNEL requires a channel ID.")
+        raise ValueError(f"{name} requires a channel ID.")
     channel_id = int(channel_text)
     if channel_id <= 0:
-        raise ValueError("MRBEAST_SCAM_ALERT_CHANNEL requires a channel ID.")
+        raise ValueError(f"{name} requires a channel ID.")
     return str(channel_id)
 
 

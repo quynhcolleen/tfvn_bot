@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 from pymongo.errors import PyMongoError
 
+from cogs.mod_logs._channel import resolve_mod_log_channel
 from cogs.settings._editable_settings import (
     SHARED_SETTINGS,
     format_shared_setting,
@@ -12,8 +13,9 @@ from cogs.settings._editable_settings import (
     shared_setting,
 )
 from cogs.settings._guild_variables import (
+    GUILD_CHANNEL_SETTINGS,
     GUILD_SETTING_VARIABLES,
-    MRBEAST_SCAM_ALERT_CHANNEL,
+    MOD_LOG_CHANNEL,
     ensure_guild_variable_index,
     get_guild_variables,
     normalize_guild_setting_value,
@@ -123,7 +125,7 @@ class VariableSetting(commands.Cog):
                         f"{spec.hint} Biến `{name}` dùng chung cho mọi server. "
                         "Gõ `cancel` để hủy."
                     )
-                elif name == MRBEAST_SCAM_ALERT_CHANNEL:
+                elif name in GUILD_CHANNEL_SETTINGS:
                     prompt = (
                         f"Nhập ID kênh hoặc mention kênh cho `{name}` của server này. "
                         "Gõ `cancel` để hủy."
@@ -155,6 +157,13 @@ class VariableSetting(commands.Cog):
                     else:
                         detail = spec.hint
                     await ctx.send(f"❌ {detail}")
+                    continue
+                if name == MOD_LOG_CHANNEL and resolve_mod_log_channel(ctx.guild, value) is None:
+                    await ctx.send(
+                        "❌ Chọn kênh văn bản trong server này mà `@everyone` không xem được. "
+                        "Bot cần quyền Xem kênh, Gửi tin nhắn và Nhúng liên kết.",
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
                     continue
                 break
         except asyncio.TimeoutError:

@@ -7,8 +7,9 @@ This document maps the maintained repository files and explains where each behav
 1. `main.py` loads `.env`, creates the prefix-based `commands.Bot`, enables member and message-content intents, attaches the MongoDB database from `db.py`, and owns graceful SIGINT/SIGTERM command draining.
 2. `DataLoader` loads shared lists from `data/` onto the bot instance.
 3. In production, every public Python module below `cogs/` is discovered recursively. Development uses the ignored `dev_cogs.txt`. Both use the database selected by `DB_NAME`. Selected extensions and safe startup failure types are retained in memory for diagnostics; disabled modules are excluded and current loaded extensions take precedence over stale failure records.
-4. `cogs.settings.variable_setting` is loaded first when selected, populating `bot.guild_vars[guild_id]` with announcement settings and `MRBEAST_SCAM_ALERT_CHANNEL`, and retaining the flat `bot.global_vars` cache for shared feature settings. Welcome and departure announcements read their current guild's values through `cogs.settings._guild_variables`. The MrBeast filter reads that guild's alert channel from the same cache before the legacy shared value. Administrators edit the shared cache through the same settings commands; the accepted names live in `cogs/settings/_editable_settings.py`.
+4. `cogs.settings.variable_setting` loads first when selected. It populates `bot.guild_vars[guild_id]` with announcement settings, `MOD_LOG_CHANNEL`, and `MRBEAST_SCAM_ALERT_CHANNEL`. The guild features read these values through `cogs.settings._guild_variables`. The MrBeast filter checks the guild cache before the legacy shared value. Shared settings listed in `cogs/settings/_editable_settings.py` still use `bot.global_vars`.
 5. Each extension registers commands, listeners, views, or scheduled tasks through `async def setup(bot)`.
+6. When `cogs.mod_logs.mod_logs` loads, it wraps enabled Discord.py Gateway parsers so capture can read cached state before an update. It routes each event through `DATABASE_EVENT_FLAGS` and `CHANNEL_EVENT_FLAGS` in `cogs/mod_logs/_event_flags.py`. After Discord.py fetches the application flags, `main.py` requests presence before Identify if either presence destination is enabled and the application grants it.
 
 ## Repository Tree and Responsibilities
 
@@ -90,6 +91,7 @@ tfvn_bot/
 │   ├── test_giveaway_ui.py         Giveaway create panel, role settings, modal, and permission checks
 │   ├── test_doctor.py              Environment, feature, permission, and runtime diagnostics
 │   ├── test_guild_variables.py     Announcement settings isolation, prompts, permissions, and migration
+│   ├── test_mod_logs.py            Gateway dispatch, settings, replay, embed, and delivery regression tests
 │   ├── test_guild_announcements.py Guild welcome destinations, GIF overrides, and live updates
 │   ├── test_extension_loading.py   Selected extensions and safe startup-failure diagnostics
 │   ├── test_cultivation.py         Tiên Lộ calculations, dashboard panels, and persistence tests
@@ -250,6 +252,15 @@ tfvn_bot/
     │   ├── area_51_guard.py             Honeypot channel, cancel view, bans, and reminders
     │   ├── _mrbeast_scam_helpers.py     Photo-dump candidate, same-image fingerprint, 5th/7th cross-channel ladder
     │   └── mrbeast_scam.py              Same-image cross-channel timeout and staff decision panel
+    ├── mod_logs/
+    │   ├── mod_logs.py                 Gateway parser hooks and bounded MongoDB/Discord delivery workers
+    │   ├── _event_flags.py             Per-event database and staff-channel flags
+    │   ├── _events.py                  Guild/ID extraction, detail capture, and replay keys
+    │   ├── _snapshots.py               Previous values from Discord.py's cache
+    │   ├── _audit.py                   Recent Discord audit context for related events
+    │   ├── _channel.py                 Guild text channel and permission validation
+    │   ├── _embed_labels.py            Vietnamese event, field, and permission labels
+    │   └── _embeds.py                  Staff embed layout, change summaries, and batch limits
     ├── nsfw/
     │   ├── __init__.py             NSFW extension package marker
     │   ├── r34.py                       Age-gated Rule34 API search
@@ -273,7 +284,7 @@ tfvn_bot/
     ├── settings/
     │   ├── variable_setting.py         Guild and shared settings commands, plus cache loading
     │   ├── _editable_settings.py       Shared Mongo settings the settings commands can edit
-    │   └── _guild_variables.py         Announcement whitelist, MrBeast alert channel, guild lookups, and unique index
+    │   └── _guild_variables.py         Guild setting whitelist, channel ID normalization, lookups, and unique index
     └── utils/
         ├── giveaway.py                  Persistent views, entries, scheduling, rerolls, and guild role settings
         ├── _giveaway_helpers.py         Duration/prize parsing, blacklist/bonus weights, and weighted draws
@@ -341,17 +352,33 @@ files without downloading.
 
 MongoDB collections are created lazily. Major groups are:
 
-- Configuration: announcement records in `global_variables` use
+- Guild configuration in `global_variables` uses
   `{guild_id, name, type: "STRING", value}` with a partial unique `(guild_id, name)`
   index for numeric guild IDs. The allowed keys are `JOIN_CHANNEL`,
   `RULE_CHANNEL`, `ROLE_CHANNEL`, `BYE_CHANNEL`, `WELCOME_GIF_URL`,
-  `GOODBYE_GIF_URL`, `BANNED_GIF_URL`, and `MRBEAST_SCAM_ALERT_CHANNEL`.
+  `GOODBYE_GIF_URL`, `BANNED_GIF_URL`, `MRBEAST_SCAM_ALERT_CHANNEL`, and `MOD_LOG_CHANNEL`.
   Administrator commands read and write these values for their current guild.
   The same commands also edit the shared settings in `_editable_settings.py`;
   those rows stay unscoped `{name, type, value}` records in `bot.global_vars`.
-  The alert channel is stored as a channel ID. `migrate_guild_variables.py`
+  Both moderation channels are stored as channel IDs. `migrate_guild_variables.py`
   previews legacy announcement copies by default and writes only with `--apply`.
   `moderation_config` remains independently guild-scoped
+- Guild activity in `mod_logs` stores `guild_id`, `event_name`, UTC `captured_at`,
+  Discord IDs, and event details. Its `(guild_id, captured_at)` index supports
+  recent activity queries. The SHA-256 `_id` uses the guild and event name with
+  a Discord occurrence ID or Gateway session and sequence. Batched `$setOnInsert`
+  upserts preserve the first capture on replay. Separate bounded queues deliver
+  MongoDB writes and staff embeds. Each staff send resolves `MOD_LOG_CHANNEL`
+  from the live guild settings and rechecks access. Failed deliveries and queue
+  overflow are counted in `bot.log`.
+
+  Available Gateway dispatches cover messages, pins, reactions, polls, typing,
+  presence, guild changes, channels and overwrites, threads, roles, members,
+  bans, audit entries, voice and stages, invites, scheduled events, AutoMod,
+  integrations, webhooks, emojis, stickers, soundboard, and guild application
+  activity. `_event_flags.py` lists the exact dispatch names. The capture omits
+  Gateway credentials and keeps relevant cached values in `details.before`.
+  [Moderation log setup](README.md#moderation-logs)
 - Economy: `user_accounts` (including versioned `cultivation` state), `daily_rewards_logs`, `transaction_logs`, `shop_items`, `shop_inventory`, `shop_custom_roles`, `shop_custom_rooms`, `shop_migrations`
 - Cultivation audit: append-only `cultivation_events`; TC exchanges also write `transaction_logs`
 - Social state: `interactions`, `nsfw_settings`, `images`, `marriages`, `marriage_proposals`, `triggered_replies`, `interaction_streaks`. Pair streaks are unique per guild `(user_a, user_b)` with Vietnam calendar dates (UTC+7); a chain stays live if `last_active_date` is today or yesterday. A day counts when both members reply to each other that date (`pending_reply_date` and `pending_reply_ids` until both have replied) or both join the same non-AFK voice or stage channel. Credited days are kept on `active_dates` for the `streak @user` weekday board. Current counts of 3, 7, 30, 100, or 365 ping both members in the channel that credited the day, once per milestone per pair (`announced_milestones`; older rows treat every milestone at or below the stored streak as already noticed). `streak` lists every credited pair for the caller, including broken chains; `streak @user` shows one pair
