@@ -66,6 +66,8 @@ _DURATION_FIELDS = {
     "rate_limit_per_user", "default_thread_rate_limit_per_user", "max_age", "afk_timeout",
 }
 _COMMAND_PERMISSION_TARGETS = {1: "role", 2: "user", 3: "channel"}
+_SUPPRESS_EMBEDS_FLAG = discord.MessageFlags(suppress_embeds=True).value
+_EMBED_UPDATE_KEYS = {"id", "guild_id", "channel_id", "embeds"}
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -269,6 +271,34 @@ def _audit_action(data: dict[str, Any]) -> discord.AuditLogAction | None:
     return None
 
 
+def _message_update_title(event: ModerationEvent) -> str:
+    before, data = event.before, event.data
+    previous, current = before.get("content"), data.get("content")
+    if isinstance(previous, str) and isinstance(current, str) and previous != current:
+        return "Đã sửa tin nhắn"
+
+    old_pin, pin = before.get("pinned"), data.get("pinned")
+    if isinstance(old_pin, bool) and isinstance(pin, bool) and old_pin != pin:
+        return "Đã ghim tin nhắn" if pin else "Đã bỏ ghim tin nhắn"
+
+    old_flags, flags = before.get("flags"), data.get("flags")
+    if isinstance(old_flags, int) and isinstance(flags, int):
+        if (old_flags ^ flags) & _SUPPRESS_EMBEDS_FLAG:
+            hidden = bool(flags & _SUPPRESS_EMBEDS_FLAG)
+            return "Đã ẩn nội dung nhúng" if hidden else "Đã hiện lại nội dung nhúng"
+
+    embeds = data.get("embeds")
+    if isinstance(embeds, list):
+        if "embeds" in before:
+            # The cached embeds have already passed through Discord.py's message model.
+            current_embeds = [discord.Embed.from_dict(embed).to_dict() for embed in embeds]
+            if before["embeds"] != current_embeds:
+                return "Đã cập nhật nội dung nhúng"
+        elif data.keys() <= _EMBED_UPDATE_KEYS:
+            return "Đã cập nhật nội dung nhúng"
+    return EVENT_TITLES["MESSAGE_UPDATE"]
+
+
 def _event_title(event: ModerationEvent, action: discord.AuditLogAction | None) -> str:
     name = event.name
     if name == AUDIT_EVENT and action is not None:
@@ -281,13 +311,7 @@ def _event_title(event: ModerationEvent, action: discord.AuditLogAction | None) 
     if name == "MESSAGE_DELETE_BULK":
         return f"Đã xóa {event.data['count']} tin nhắn"
     if name == "MESSAGE_UPDATE":
-        previous, current = event.before.get("content"), event.data.get("content")
-        if isinstance(previous, str) and isinstance(current, str) and previous != current:
-            return "Đã sửa tin nhắn"
-        pinned = event.data.get("pinned")
-        if isinstance(pinned, bool) and isinstance(event.before.get("pinned"), bool):
-            if event.before["pinned"] != pinned:
-                return "Đã ghim tin nhắn" if pinned else "Đã bỏ ghim tin nhắn"
+        return _message_update_title(event)
     if name == "VOICE_STATE_UPDATE" and "channel_id" in event.before:
         previous = parse_discord_id(event.before["channel_id"])
         current = event.ids.get("channel_id")
@@ -410,6 +434,8 @@ def event_embed(event: ModerationEvent, audit: dict[str, Any] | None) -> discord
         embed.add_field(name="Thay đổi", value=_truncate("\n".join(changes), 1000), inline=False)
     else:
         summary = _detail_fields(event.before) | data
+        if event.name == "MESSAGE_UPDATE" and "embeds" in event.before:
+            summary.pop("embeds", None)
         lines = [_line(_field_label(key), _value_text(key, summary[key]))
                  for key in _SUMMARY_FIELDS if key in summary and summary[key] is not None]
         if "permission_overwrites" not in event.before and data.get("permission_overwrites"):

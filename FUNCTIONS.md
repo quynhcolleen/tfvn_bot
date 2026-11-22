@@ -725,10 +725,11 @@ channels and permission overwrites, threads, roles, members, bans, audit entries
 voice and stages, invites, scheduled events, AutoMod, integrations, webhooks,
 emojis, stickers, soundboard, and guild application activity (interactions,
 command permissions, and entitlements). Staff embeds use Vietnamese action
-titles and clickable channel, member, and message references. Message edits
-show before and after text when available. Bulk deletion embeds show the count
-and affected message IDs. Permission changes list permission names, and audit
-entries show the moderator and reason when Discord supplies them.
+titles and clickable channel, member, and message references. Text edits show
+before and after text when available. Embed changes and visibility changes have
+their own titles. Bulk deletion embeds show the count and affected message IDs.
+Permission changes list permission names, and audit entries show the moderator
+and reason when Discord supplies them.
 
 `DATABASE_EVENT_FLAGS` and `CHANNEL_EVENT_FLAGS` control routing for each
 Gateway event. Restart after editing them. See [event flags](cogs/mod_logs/_event_flags.py)

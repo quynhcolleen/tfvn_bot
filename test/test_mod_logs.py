@@ -272,7 +272,9 @@ class TestModerationLogs(unittest.IsolatedAsyncioTestCase):
         raw_delete = {"id": "801", "guild_id": "10", "channel_id": "100"}
         await self.dispatch("MESSAGE_DELETE", raw_delete)
         self.assertEqual(list(self.bot.cached_messages), [])
-        await self.dispatch("MESSAGE_UPDATE", _message(802, 10, 100, content="Sửa khi thiếu cache"))
+        await self.dispatch("MESSAGE_UPDATE", _message(
+            802, 10, 100, content="Sửa khi thiếu cache", embeds=[{"title": "Nội dung nhúng hiện có"}],
+        ))
         await self.dispatch("MESSAGE_DELETE", raw_delete | {"id": "802"})
         await self.dispatch("MESSAGE_DELETE", raw_delete | {"id": "803", "content": "Text từ dispatch"})
         await self.dispatch("MESSAGE_DELETE_BULK", {"ids": ["804", "805"],
@@ -298,7 +300,36 @@ class TestModerationLogs(unittest.IsolatedAsyncioTestCase):
                          [("Trước khi sửa", "Trước"), ("Sau khi sửa", "Sau")])
         self.assertEqual(embeds[1]["fields"][0]["name"], "Nội dung đã xóa")
         self.assertNotIn("url", embeds[1])
+        self.assertEqual(embeds[2]["title"], "Đã cập nhật tin nhắn")
         self.assertEqual(embeds[2]["fields"][0]["name"], "Nội dung hiện tại")
+
+    async def test_link_previews_and_embed_visibility_have_distinct_titles_from_text_edits(self):
+        self.settings.save_variable(10, MOD_LOG_CHANNEL, "101")
+        message = _message(801, 10, 100, content="https://example.test", embeds=[], flags=0)
+        await self.dispatch("MESSAGE_CREATE", message)
+        preview = {"type": "link", "title": "Trang ví dụ", "url": "https://example.test"}
+        message["embeds"] = [preview]
+        await self.dispatch("MESSAGE_UPDATE", message)
+        message["flags"] = discord.MessageFlags(crossposted=True).value
+        await self.dispatch("MESSAGE_UPDATE", message)
+        message["content"] = "Xem https://example.test"
+        await self.dispatch("MESSAGE_UPDATE", message)
+        suppressed = message | {"flags": discord.MessageFlags(crossposted=True, suppress_embeds=True).value,
+                                "embeds": []}
+        await self.dispatch("MESSAGE_UPDATE", suppressed)
+        await self.dispatch("MESSAGE_UPDATE", message)
+        await self.flush()
+
+        preview_log, metadata_log, edit_log, hidden_log, restored_log = self.sends[0][1]["embeds"]
+        self.assertEqual(preview_log["title"], "Đã cập nhật nội dung nhúng")
+        self.assertIn("Trang ví dụ", preview_log["fields"][0]["value"])
+        self.assertNotIn("Sau khi sửa", {field["name"] for field in preview_log["fields"]})
+        self.assertEqual(metadata_log["title"], "Đã cập nhật tin nhắn")
+        self.assertTrue(all("Nội dung nhúng" not in field["value"] for field in metadata_log["fields"]))
+        self.assertEqual(edit_log["title"], "Đã sửa tin nhắn")
+        self.assertEqual(hidden_log["title"], "Đã ẩn nội dung nhúng")
+        self.assertEqual(restored_log["title"], "Đã hiện lại nội dung nhúng")
+        self.assertEqual(self.rows("MESSAGE_UPDATE")[0]["details"]["data"]["embeds"], [preview])
 
     async def test_channel_permission_changes_show_names_and_transitions(self):
         self.settings.save_variable(10, MOD_LOG_CHANNEL, "101")
