@@ -91,6 +91,14 @@ def configure_logging() -> None:
 
 
 @bot.event
+async def setup_hook() -> None:
+    # Discord.py has fetched the application flags and has yet to Identify.
+    mod_logs = bot.get_cog("ModerationLogs")
+    if mod_logs is not None:
+        mod_logs.configure_presence_intent()
+
+
+@bot.event
 async def on_ready() -> None:
     bot.lifecycle_recorder.capture_ready(len(bot.guilds))
     print(f"✅ Bot is ready! Environment: {environment}", flush=True)

@@ -12,10 +12,10 @@ For a complete list of commands and automatic features, see [FUNCTIONS.md](FUNCT
 ## Highlights
 
 - **Community management:** welcome and differentiated leave/kick/ban announcements, verification, AFK tracking, birthdays, scheduled bedtime reminders, votes, and giveaways.
-- **Moderation:** kick, ban/unban, soft-ban, mute, timeout, warnings, numbered audit cases, message cleanup, slow mode, nickname/role tools, the Area 51 guard workflow, and a MrBeast photo-dump raid filter (the same images posted in another channel; 5th dump in two minutes: 30-second confirm button or 24-hour timeout; 7th dump: timeout immediately plus a private staff decision panel).
+- **Moderation:** kick, ban/unban, soft-ban, mute, timeout, warnings, numbered audit cases, guild activity logs, message cleanup, slow mode, nickname/role tools, the Area 51 guard workflow, and a MrBeast photo-dump raid filter (the same images posted in another channel; 5th dump in two minutes: 30-second confirm button or 24-hour timeout; 7th dump: timeout immediately plus a private staff decision panel).
 - **Booster perks:** custom roles and voice rooms, with automatic cleanup after a member stops boosting.
 - **Games and economy:** the global, persistent Tiên Lộ AFK cultivation game, daily Trap Coins, an interactive role/badge/custom-role shop, transaction history, interactive Blackjack and five-card-draw Poker, persistent multiplayer Crocodile Dentist, slots, coin flips, Sic Bo, Vietnamese word chaining (`noitu`), and Vua Tiếng Việt (`vtv`).
-- **Social and fun commands:** member interactions, pair streaks (mention, reply, or shared voice), rankings, avatars, random members, community-themed cards, and a collection of playful “meter” commands.
+- **Social and fun commands:** member interactions, pair streaks (mutual reply or shared voice), rankings, avatars, random members, community-themed cards, and a collection of playful “meter” commands.
 - **Operations:** an Administrator dashboard for bot/server health, private Doctor diagnostics, guild command auditing, CSV export, and guarded log pruning, with private Bot owner panels for joined-server management and recent lifecycle history.
 - **Optional age-restricted features:** NSFW interactions and Rule34/Gelbooru searches, guarded by Discord's NSFW channel setting.
 - **Persistent state:** MongoDB-backed balances, cultivation profiles, interactions, pair streaks, Crocodile Dentist games, game context, reminders, settings, giveaways, booster resources, moderation data, signed content proofs, guild command audit logs, and append-only bot lifecycle events.
@@ -32,7 +32,7 @@ Cog loading depends on `ENVIRONMENT`:
 `DISABLED_COGS` accepts comma-separated dotted paths or wildcard patterns and
 skips matching extensions before import.
 
-The settings cog is always prioritized when present. It loads welcome/departure announcement settings into `bot.guild_vars[guild_id]` and retains the flat `bot.global_vars` cache for legacy feature configuration. Announcement settings are resolved for the event's guild at use time. The settings commands manage announcements only. Extension startup failures are reported without stopping the remaining cogs.
+The settings cog loads first when present. It loads announcement and moderation channel settings into `bot.guild_vars[guild_id]` and retains the flat `bot.global_vars` cache for shared configuration. Cogs resolve guild settings for the current server at use time. Extension startup failures are reported without stopping the remaining cogs.
 
 ## Requirements
 
@@ -186,32 +186,45 @@ python main.py
 
 When startup succeeds, the console prints `Bot is ready!`. Runtime output is also appended to `bot.log`.
 
-## Announcement settings
+## Guild and shared settings
 
-The settings commands configure welcome and leave/kick/ban announcements for
-the current server. With `cogs.settings.variable_setting` loaded, an
-administrator can set or read an announcement value:
+The settings commands configure welcome and leave/kick/ban announcements,
+the MrBeast alert channel, and the moderation log channel for the current server.
+With `cogs.settings.variable_setting` loaded, an administrator can set or read a value.
 
 ```text
 !tf setting set_variable JOIN_CHANNEL
 !tf setting get_variable JOIN_CHANNEL
+!tf setting set_variable MRBEAST_SCAM_ALERT_CHANNEL
+!tf setting set_variable MOD_LOG_CHANNEL
 ```
 
-The set command prompts directly for the value and stores it as a `STRING`.
-Both commands accept only the seven keys below, require Administrator, and
-cannot be used in DMs. Values automatically use the current server's ID and
-apply immediately. Prompts expire after 120 seconds; enter `cancel` to stop.
+The set command prompts directly for the value. Guild settings are stored as a
+`STRING`. Both commands require Administrator and cannot be used in DMs.
+Guild values use the current server's ID and apply immediately. Prompts expire
+after 120 seconds. Enter `cancel` to stop. `MRBEAST_SCAM_ALERT_CHANNEL` and
+`MOD_LOG_CHANNEL` accept a channel ID or a channel mention and store the ID. The
+same commands edit the shared Mongo settings in the table below. Shared rows
+apply to every server and omit the `guild_id` field. `.env` values, tokens, and
+API keys are not editable here.
 
-Announcement records use `{guild_id, name, type, value}` with a unique
+Guild settings use `{guild_id, name, type, value}` with a unique
 `(guild_id, name)` index, cached in `bot.guild_vars[guild_id][name]`. Announcement
 lookups never fall back to legacy shared channel IDs. Existing unscoped feature
 records continue to load into the flat `bot.global_vars[name]` cache for
-compatibility; these commands cannot read or modify them.
+compatibility. The MrBeast alert channel is the exception among guild
+settings: a guild value replaces the legacy shared channel for that server only.
+The shared settings below can be read and written with the same commands. A
+channel or role value accepts an ID or mention. Lists accept IDs separated by
+spaces or commas. Settings read only when a cog loads need a cog reload or bot
+restart; the command says so. Live settings apply immediately.
 
-| Guild announcement variables | Type |
+| Guild setting variables | Type |
 | --- | --- |
 | `JOIN_CHANNEL`, `RULE_CHANNEL`, `ROLE_CHANNEL`, `BYE_CHANNEL` | `STRING` |
 | `WELCOME_GIF_URL`, `GOODBYE_GIF_URL`, `BANNED_GIF_URL` | `STRING` |
+| `MRBEAST_SCAM_ALERT_CHANNEL` | `STRING` channel ID |
+| `MOD_LOG_CHANNEL` | `STRING` channel ID, private staff text channel |
 
 Welcome messages require `JOIN_CHANNEL`, `RULE_CHANNEL`, and `ROLE_CHANNEL` to
 point to channels in that server. Departure messages require `BYE_CHANNEL`.
@@ -248,6 +261,7 @@ Existing feature configuration remains compatible with the flat cache:
 | Beta command access | `BETA_ROLE_IDS` | `ARRAY` |
 | NSFW role controls | `KING_ROLE_ID`, `QUEEN_ROLE_ID` | `STRING` |
 | NSFW interaction media | `BLOWJOB_GIFS`, `HANDJOB_GIFS`, `FOOTJOB_GIFS`, `ASSJOB_GIFS`, `THIGHJOB_GIFS`, `SPANK_GIFS`, `RIMJOB_GIFS`, `FROTTING_GIFS`, `FUCKING_GIFS`, `CREAMPIE_GIFS`, `THREESOME_GIFS`, `ORGY_GIFS`, `GANGBANG_GIFS`, `FINGERING_GIFS`, `RIDE_GIFS`, `FACESIT_GIFS` | `ARRAY` |
+| Word-chain move icons | `BRILLIANT_MOVE_ICON`, `GREAT_MOVE_ICON`, `GOOD_MOVE_ICON`, `FORCED_MOVE_ICON`, `MISS_MOVE_ICON`, `BLUNDER_MOVE_ICON` | `STRING` |
 
 NSFW interaction commands load those GIF arrays from MongoDB at cog load, not from `assets/nsfw_gifs.py` at runtime. From the repository root, with `.env` Mongo settings available, seed any missing arrays from the file:
 
@@ -265,7 +279,7 @@ python scripts/migrate_nsfw_gifs.py --overwrite
 Restart the bot after running the seed script, or reload the settings cog followed
 by `cogs.interaction.nsfw_interaction`.
 
-The booster role anchor is optional; without it, Discord keeps the custom role at its default position. `BOOSTER_CUSTOM_VOICE_CATEGORY_ID` is required for custom rooms so their private category placement and permission overwrites are deterministic. The word-chain move icons also have built-in emoji defaults.
+The booster role anchor is optional. When `BOOSTER_CUSTOM_ROLE_ANCHOR_ID` is set, a new booster or shop custom role is given that role's position so it sorts directly underneath. Without it, Discord keeps the custom role at its default position. `BOOSTER_CUSTOM_VOICE_CATEGORY_ID` is required for custom rooms so their private category placement and permission overwrites are deterministic. The word-chain move icons also have built-in emoji defaults.
 
 Voluntary-leave, kick, and ban announcements all use `BYE_CHANNEL`. Give the bot
 View Audit Log permission so it can reliably identify kicks; without that permission,
@@ -278,7 +292,7 @@ commands rather than `setting set_variable`:
 | System | Initial configuration |
 | --- | --- |
 | Moderation cases | `!tf case log_channel #mod-log` |
-| MrBeast photo-dump alerts | Existing `MRBEAST_SCAM_ALERT_CHANNEL` configuration, with fallback to the case log channel |
+| MrBeast photo-dump alerts | `setting set_variable MRBEAST_SCAM_ALERT_CHANNEL`. A legacy shared value is used when this server has no channel, then `case log_channel` |
 | Shop | Add a role, badge, or custom-role listing; no separate setup command is required |
 
 The role exam uses the repository file `data/role_exam.json` instead of MongoDB.
@@ -321,19 +335,20 @@ menu focused on their respective topics.
 | Utilities | `quote`, `hash_verify`, `softotp`, `big_speaker`, `random_member`, `lunch` |
 | Booster tools | `custom_role`, `update_custom_role`, `custom_room` |
 | Social and fun | `kiss`, `hug`, `pat`, `avatar`, `quote`, `rank`, `ship`, `aura`, `redflag`, configurable `triggerreply`, and other meter commands |
-| Automatic features | Welcome and leave/kick/ban announcements, AFK monitoring, job and bedtime reminders, bedtime chat replies, content filtering, scheduled cleanup, and persistent interaction handling |
+| Automatic features | Welcome and leave/kick/ban announcements, guild activity logs, AFK monitoring, job and bedtime reminders, bedtime chat replies, content filtering, scheduled cleanup, and persistent interaction handling |
 | Optional NSFW | `nsfw`, `r34`, `gbr`, NSFW interactions, rankings, and role-based locks |
 
 This table is only an overview. The in-Discord dropdown and [FUNCTIONS.md](FUNCTIONS.md)
 provide the complete user-facing catalog; each module under `cogs/` remains the
 implementation source of truth.
 
-Moderation commands retain their direct argument forms alongside the UI:
+Several moderation commands offer direct argument forms alongside the UI.
 `!tf purge 5` immediately deletes the five latest messages before the command,
-while `!tf purge` opens the count form and confirmation. Other complete commands,
+while `!tf purge` opens the count form and confirmation. Other direct forms,
 such as `!tf timeout @member 10` and `!tf nickchange @member New Name`, also run
 directly. Omitting a required value or using an argument-free member reply keeps
-the guided workflow. Both modes apply the same permission and validation checks.
+the guided workflow. Ban and kick always require confirmation for mentions and
+replies.
 
 ## Community systems
 
@@ -463,6 +478,60 @@ disposable test member/resource and set only that test inventory row's `expires_
 to a past UTC time with `expiry_cleanup_pending=true`; within a minute the resource
 should be deleted, inventory retained, and another purchase should permit recreation.
 
+### Moderation logs
+
+`cogs.mod_logs.mod_logs` starts recording enabled guild Gateway events in the
+MongoDB `mod_logs` collection as soon as it loads. MongoDB keeps new messages,
+including their text, as well as reactions, poll votes, and app interactions
+for investigations. The configured staff channel receives message edits and
+deletions, audit entries, AutoMod actions, and changes to the server, its members,
+and its permissions. Typing, presence, and technical sync events are off by default.
+
+An Administrator can run `!tf setting set_variable MOD_LOG_CHANNEL` and reply
+with a channel ID or mention. Choose a text channel in that server where
+`@everyone` lacks View Channel and the bot has View Channel, Send Messages, and
+Embed Links. The change applies immediately. The bot checks the destination
+again before each send. `!tf setting get_variable MOD_LOG_CHANNEL` shows the
+current value.
+
+Administrators can pause this server's MongoDB moderation logs and staff posts
+with `!tf mod_logs off`. Use `!tf mod_logs on` to resume logging
+or `!tf mod_logs` to check its status. The setting takes effect immediately
+and persists across restarts. Existing records are retained. Writes or posts
+already in progress can finish.
+
+Staff embeds show the action, channel, and members involved. Message edits
+show the available before and after text. Permission changes use permission
+names, and the **ID tham chiếu** field holds IDs for investigation notes.
+
+Edit `DATABASE_EVENT_FLAGS` and `CHANNEL_EVENT_FLAGS` to control each event's
+destinations independently. Restart the bot after editing the booleans. Both
+maps use Discord Gateway event names such as `MESSAGE_UPDATE` and `PRESENCE_UPDATE`.
+[Event flags](cogs/mod_logs/_event_flags.py) · [Discord Gateway events](https://docs.discord.com/developers/events/gateway-events#receive-events)
+
+Coverage includes messages, pins, reactions, polls, typing, presence, guilds,
+channels and permission overwrites, threads, roles, members, bans, audit log
+entries, voice and stages, invites, scheduled events, AutoMod, integrations,
+webhooks, emojis, stickers, soundboard, and guild interactions, command
+permissions, and entitlements. Discord's intents and permissions determine
+which events the bot can receive. Grant View Audit Log for moderator IDs and
+reasons from Discord audit entries, Manage Server for AutoMod events, and Manage
+Channels in channels where the bot should receive invite events.
+[Discord Gateway intents](https://docs.discord.com/developers/events/gateway#list-of-intents) · [Discord audit log entries](https://docs.discord.com/developers/resources/audit-log#audit-log-entry-object)
+
+To log presence, enable `PRESENCE_UPDATE` in at least one flag map and turn on
+**Presence Intent** in the Discord Developer Portal. At startup the bot requests
+the intent when a presence flag is on and its Discord application has the grant.
+[Discord application flags](https://docs.discord.com/developers/resources/application#application-object-application-flags)
+
+For development, use `ENVIRONMENT=development` with a test bot, a test database,
+and these entries in `dev_cogs.txt`.
+
+```text
+cogs.settings.variable_setting
+cogs.mod_logs.mod_logs
+```
+
 ### Moderation cases
 
 Successful ban, unban, kick, warn, timeout, mute, and soft-ban actions create a
@@ -478,18 +547,16 @@ guild-scoped numbered case. Moderators can use:
 Reason and status edits retain an edit history. Status can be `open`,
 `resolved`, `appealed`, or `void`.
 
-Every state-changing moderation command except the intentionally unchanged
-`verified` / `unverified` staff workflow now ends with an explicit Yes/No guard.
+Guided moderation workflows end with an explicit Yes/No confirmation.
 Members can drop their own verified/NSFW-access role with `self_unverified`;
 that command requires Yes/No confirmation, and cancel or timeout means they
 must run it again. After they confirm, they have to ask staff (`verified`) to
 get the role back.
 Single-member actions can target a mention or the author of a same-channel reply;
 reply mode is argument-free so malformed input cannot silently change the target.
-Discord and database mutations happen only after the moderator completes the
-action-specific form and confirms, at which point permissions, hierarchy, target
-state, and selected resources are checked again. Message cleanup is anchored
-before the invocation message so later UI/chat traffic does not change its scope.
+When a moderator confirms a form, the bot checks permissions, hierarchy, target
+state, and selected resources again before applying the action. Message cleanup
+is anchored before the invocation so later UI/chat traffic does not change its scope.
 
 The unban UI can optionally create a unique one-use invite valid for seven days.
 The bot tries to DM it to the unbanned user and otherwise shows it privately to
@@ -506,6 +573,14 @@ guild command outcomes, export retained records as CSV, and prune old records af
 confirmation. These records are guild-scoped in MongoDB's `operation_logs` collection;
 direct messages and unknown commands are not retained.
 
+**Nhật ký xác minh** on that dashboard shows which moderator granted the verified
+role. Each new `verified @user` grant appends one row to `verification_logs`
+with the moderator, member, role, channel, and command message. The same command
+message cannot create a second row. Members who already have the role, failed
+grants, `unverified`, and `self_unverified` are not recorded. The journal is
+append-only, is not pruned with `operation_logs`, and is omitted from audit CSV
+export. Older approvals from before this journal are not backfilled.
+
 Click **🩺 Doctor** for a private Vietnamese report of current configuration and
 permission problems, with suggested fixes. The report shows error/warning totals,
 scan time, and five findings per page; Previous/Next and Refresh controls let the
@@ -521,7 +596,9 @@ and does not reload `.env`, change settings, or store reports. Secrets and raw
 exception messages are never included in diagnostics. MongoDB checks run in a
 worker thread with a five-second deadline, so a database failure still leaves
 other findings available. Doctor retains its legacy configuration checks and
-does not inspect announcement overrides in `bot.guild_vars`.
+does not inspect announcement overrides in `bot.guild_vars`. It does read this
+server's `MRBEAST_SCAM_ALERT_CHANNEL` from `bot.guild_vars` before the legacy
+shared value.
 
 If the invoking Administrator is also the Bot owner, `operation_dashboard` adds private
 panels for the bot's joined servers and lifecycle history. The server manager can

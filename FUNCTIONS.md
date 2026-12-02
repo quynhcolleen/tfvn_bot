@@ -43,7 +43,7 @@ Examples below use that default. Replace with your configured prefix if differen
 | `ping` | Everyone | Heartbeat / liveness reply |
 | `beta_preview` | Beta | Confirms the member has a configured Beta role |
 | `server_stats` | Administrator | In-memory uptime, command, and error counts since process start; 10s per-guild cooldown |
-| `operation_dashboard` | Administrator | Opens the bot/server health dashboard with refresh, private Doctor diagnostics, guild command audit, CSV export, and guarded log-pruning controls; the joined-server manager and lifecycle history are private Bot owner controls |
+| `operation_dashboard` | Administrator | Opens the bot/server health dashboard with refresh, private Doctor diagnostics, guild command audit, CSV export, guarded log-pruning controls, and Nhật ký xác minh; the joined-server manager and lifecycle history are private Bot owner controls |
 | `bot_status` | Administrator (guild) | Opens the activity setup panel with a type dropdown, text/duration form, random reset, refresh, and close controls |
 | `bot_status set <type> <duration> <text>` | Administrator (guild) | Replaces the bot-wide activity temporarily, pausing random rotation |
 | `bot_status show` | Administrator (guild) | Shows the current activity and override expiration |
@@ -76,6 +76,8 @@ random activity and resumes the usual random 5–15 minute rotation. Overrides
 are held only in memory and also end on bot restart or status-cog reload.
 
 `operation_dashboard` shows readiness, environment, uptime, Discord latency, guild/member/channel totals, MongoDB health, retained log count, and recent command outcomes. Audit browsing and CSV/prune responses are private to the administrator. Audit and export ranges are 7, 30, or 90 days, or all retained records; exports above 100,000 rows must use a narrower range. Pruning can remove records older than 30, 90, or 180 days, or clear the guild's retained history after an additional confirmation. Recognized guild prefix commands and dashboard export/prune actions are stored in the guild-scoped `operation_logs` collection; direct messages and unknown commands are not logged.
+
+**Nhật ký xác minh** is a separate private panel on the same dashboard. It lists newest-first approvals from `verification_logs`, five per page, for 7, 30, or 90 days, or all retained rows. The default range is all retained approvals. The browser shows at most the newest 1,000 rows in the selected range and still displays that range's full count. Each row shows when the grant happened, the moderator, the member, and the role. The panel lasts 180 seconds and rechecks the opening administrator. It is not included in audit browsing, CSV export, or pruning. Approvals recorded before this journal existed cannot be reconstructed.
 
 The **🩺 Doctor** button opens a private, read-only Vietnamese report for the
 clicking administrator, with error/warning totals, scan time, suggested fixes,
@@ -159,9 +161,18 @@ No user commands. Event listeners only:
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `random_femboy` | Everyone | Random image from the `images` collection (`image_collection: femboy`) with optional social metadata |
+| `random_femboy` | Everyone | Shows a random saved femboy image with optional social metadata |
+| `random_femboy list` | Manage Messages (guild) | Browses numbered images in `_id` order with **Trước** and **Sau**. **Xóa** opens a confirmation for the displayed image |
+| `random_femboy delete <number>` | Manage Messages (guild) | Previews the image at that number in the current list. **Xác nhận xóa** deletes its MongoDB document |
 
 **Module:** `cogs.cotd.random_femboy`
+
+The commands read from `images` with `image_collection: femboy` and display the
+photo inside the embed. Discord refreshes attachment URLs from their base URL.
+The list starts at 1, and numbers can change when the collection changes. Check
+the preview before confirming. Deleting from the list displays the image now at
+that position, or the last available image. The list and confirmation buttons
+are available to the member who ran the command for three minutes.
 
 ---
 
@@ -197,7 +208,9 @@ Shop item IDs are 1–32 lowercase letters, digits, `_`, or `-`, and must start 
 Each custom-role/room purchase adds 30 days from payment or the remaining expiry,
 whichever is later. `shop use custom_role` opens the color/name designer;
 `shop use custom_room` opens the private-room name/member-limit editor. Rooms share
-the configured booster category. Members may have one personal role and one room
+the configured booster category. A new shop custom role uses
+`BOOSTER_CUSTOM_ROLE_ANCHOR_ID` when it is set, and is placed directly under
+that role. Members may have one personal role and one room
 across booster/shop, including active paid time before creation. Leaving deletes
 the resource but retains paid time, which continues elapsing. Expired resources are
 deleted on startup and every minute; failed deletions retry. Existing permanent
@@ -418,7 +431,7 @@ Most meters accept an optional `@member` (default: author). Scores are determini
 | `marriage help` | — | Everyone (guild) | Rules: XP, ranks, cooldowns |
 | `marriage top` | `lb`, `leaderboard`, `rank` | Everyone (guild) | Top 10 couples by XP |
 | `divorce` | — | Everyone (guild) | End active marriage after confirm buttons |
-| `streak [@user]` | — | Everyone (guild) | Show your live pair streaks, or the chain with `@user` (UTC+7; mention, reply, or 5 minutes in the same voice/stage channel) |
+| `streak [@user]` | — | Everyone (guild) | `streak` lists every pair you have credited with, including broken chains. `streak @user` shows that one pair and a 16-week board with weekdays down the side (UTC+7; both reply to each other that day, or both join the same voice/stage channel) |
 | `streak top` | — | Everyone (guild) | Top 10 live pair streaks in the server |
 | `rank [r] [action]` | `ranking` | Everyone | All-time bot-wide interaction leaderboards (`r` = receivers); action can be kiss, hug, pat, slap, punch, hit, poke, cuddle, snuggle, boop, handhold, bonk, bite, stare, lick, smack, sniff, kidnap, tickle, pinch, wave, blush, highfive, feed, or wink |
 | `cat` | — | Everyone | Random cat image (external API) |
@@ -427,7 +440,7 @@ Most meters accept an optional `@member` (default: author). Scores are determini
 
 **Module:** `cogs.interaction.user_interaction`, `cat`, `dog`, `meme_interaction`, `interact_streak`, `marriage`
 
-Pair streaks are guild-scoped: the first qualifying mention, reply, or 5-minute shared voice/stage overlap each Vietnam calendar day (UTC+7) continues the chain. Missing a day resets the current count to 1 on the next interaction; the longest count is kept. Hitting **3, 7, 30, or 100** days pings both members in that channel (the text channel for mention/reply, or the voice channel when it can receive messages). Bots, webhooks, DMs, self-targets, and the guild AFK channel do not count.
+`streak` lists every credited pair for the caller, including chains that have broken. `streak @user` shows the chain with that member and a 16-week board: weekdays run down the rows, each column is a week with one space between columns, and a filled block is a credited Vietnam day. Older rows without `active_dates` draw the stored chain from `last_active_date` and `current_streak`. `streak top` stays the live leaderboard. Pair streaks are guild-scoped. A Vietnam calendar day (UTC+7) counts only when both people take part: they reply to each other that same day, or both join the same voice or stage channel. A mention or a one-way reply does not count, and a reply the next day does not finish yesterday. The first completion that day continues the chain. Missing a day resets the current count to 1 on the next credit; the longest count is kept. Hitting **3, 7, 30, 100, or 365** days pings both members in that channel (the text channel for replies, or the voice channel when it can receive messages). Each of those milestones is noticed once per pair: rebuilding the same count after a broken chain does not ping again. A higher milestone they have never reached still pings the first time. Bots, webhooks, DMs, self-targets, and the guild AFK channel do not count.
 
 All 25 SFW interactions require a non-bot target and have a 3-second per-command, per-user cooldown. Self-target is allowed only for `pat`, `slap`, `punch`, `hit`, `poke`, `bonk`, `smack`, `tickle`, and `blush`.
 
@@ -479,7 +492,7 @@ All 25 SFW interactions require a non-bot target and have a 3-second per-command
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `verified @user` | Manage Roles | Grant configured verified/NSFW-access role |
+| `verified @user` | Manage Roles | Grant configured verified/NSFW-access role. A new grant records the approving moderator in `verification_logs`; an existing role, a failed grant, `unverified`, and `self_unverified` do not |
 | `unverified @user` | Manage Roles | Remove verified role |
 | `self_unverified` | Everyone (guild) | Member self-service: confirm Yes/No to remove their own verified role. There is no self-service restore; they must ask staff (`verified`) again |
 
@@ -496,6 +509,8 @@ All 25 SFW interactions require a non-bot target and have a 3-second per-command
 | `custom_room <name>` | `booster_room` | Booster | Create a private voice room under the configured category. Run without arguments for a guided name/user-limit preview; the existing name argument remains supported |
 
 **Background (`janitor_unboosted`):** scheduled cleanup of custom roles/rooms after boost expires.
+
+When `BOOSTER_CUSTOM_ROLE_ANCHOR_ID` is set, a new booster custom role is placed directly under that role. The same anchor is used for a shop custom role. Updating a role does not move it again. A gradient color is stored only when the server has Enhanced Role Styles (`ENHANCED_ROLE_COLORS`). Otherwise the booster and shop role is created or updated with the primary color, and the reply says so. If the saved role was deleted, the update clears that record and tells the member to create the role again.
 
 **Module:** `cogs.booster.*`
 
@@ -585,7 +600,7 @@ Duration range: 10 seconds–30 days; max 20 winners. Empty `giveaway` opens a D
 | `big_speaker <size> <message>` | `loa`, `speaker` | Everyone (guild) | Re-speak a message in large Discord markdown. **`size` is 1–6**; TC cost by size: **1 / 2 / 5 / 10 / 20 / 50**. Sizes 5–6 add separators; 6 is bold H1. Mentions: user only; strips `@everyone`, `@here`, role pings. 30s cooldown |
 | `random_member <@member\|@role>` | — | Everyone | Pick a random member (from role members if a role is given) |
 | `lunch [budget] [chay]` | `antrua`, `what_should_i_have_lunch_today` | Everyone | Open an owner-only lunch picker with budget and vegetarian filters, a Genshin wish GIF, and a food-image reveal; 3s command cooldown |
-| `save_image <collection> [key value ...]` | — | Manage Messages | Persist attached images + optional metadata pairs to Mongo (`images`) |
+| `save_image <collection> [key value ...]` | — | Manage Messages | Store Discord attachment references and optional metadata in MongoDB (`images`) |
 
 **Module:** `cogs.utils.*`
 
@@ -641,19 +656,20 @@ estimates from the bundled catalog.
 
 ## Moderation
 
-Complete legacy arguments execute immediately through the same permission,
-hierarchy, validation, and audit checks as the UI. For example, `!tf purge 5`
-deletes the five latest messages before the command; `!tf purge` opens the form.
+Commands with a direct form use the same permission, hierarchy, validation,
+and audit checks as the UI. `!tf purge 5` deletes the five latest messages before
+the command. `!tf purge` opens the form.
 Argument-free replies keep the guided member workflow. Commands requiring a
 value (such as timeout minutes, a nickname, or a role) open the UI when it is
-omitted. Reply workflows do not accept extra arguments.
+omitted. Reply workflows take only the command name. A reason supplied with
+`ban @user` or `kick @user` appears in the reason picker.
 
 ### Member actions
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `kick [@user] [reason]` | Kick Members | Explicit member kicks immediately; argument-free reply opens reason and confirmation UI; records case |
-| `ban [@user] [reason]` | Ban Members | Explicit member bans immediately with the legacy 24-hour message deletion default; argument-free reply opens the 0–168-hour deletion, reason, and confirmation UI; records case |
+| `kick [@user] [reason]` | Kick Members | Mention a member or reply to their message to choose a reason and confirm the kick. Records a case on success |
+| `ban [@user] [reason]` | Ban Members | Mention a member or reply to their message to choose a 0–168-hour message deletion window and reason, then confirm the ban. Records a case on success |
 | `unban <user_id\|@user> [reason]` | Ban Members | Explicit ID/mention unbans immediately without a reinvite. Argument-free reply opens the optional unique one-use 7-day reinvite, reason, and confirmation UI. Reinviting requires moderator and bot Create Invite in a public rules/welcome/system/command channel; the invite is DMed or returned privately. Records case |
 | `softban [@user] [reason]` | Ban Members | Explicit member immediately replaces eligible roles with Tù ngay; argument-free reply opens UI; stores previous roles and records case |
 | `unsoftban [@user] [reason]` | Ban Members | Explicit member immediately restores saved roles; argument-free reply opens UI; records case |
@@ -693,7 +709,37 @@ five seconds in both direct commands and UI confirmations.
 | `case history @user [limit]` | Manage Messages | Last 1–10 cases for a member |
 | `case edit <number> [reason]` | Manage Messages | Supplied reason updates immediately; omitted reason opens confirmation UI; refuses stale updates |
 | `case status <number> [open\|resolved\|appealed\|void]` | Manage Messages | Supplied status updates immediately; omitted status opens confirmation UI; refuses stale updates |
-| `case log_channel [#channel]` | Manage Guild | Explicit channel changes the mod-log destination immediately after checking bot send/embed access; omitted channel opens selection and confirmation UI |
+| `case log_channel [#channel]` | Manage Guild | Set the case notification channel after checking bot send/embed access, or omit the channel to open selection and confirmation UI |
+
+### Discord activity logs
+
+`cogs.mod_logs.mod_logs` automatically records enabled guild activity in
+MongoDB `mod_logs`. New message text, individual reactions, poll votes, and app
+interactions are available in MongoDB for investigations. The configured staff
+channel receives message changes, audit entries, bans, AutoMod actions, and
+changes to server resources, members, and permissions.
+Administrators select that channel with `!tf setting set_variable MOD_LOG_CHANNEL`.
+
+| Command | Access | Description |
+| --- | --- | --- |
+| `mod_logs [on\|off]` | Administrator, guild only | Resume or pause MongoDB logs and staff posts for this guild. Omit the argument to see the status |
+
+The switch applies immediately and persists across restarts.
+
+Available events cover messages, pins, reactions, polls, typing, presence, guild changes,
+channels and permission overwrites, threads, roles, members, bans, audit entries,
+voice and stages, invites, scheduled events, AutoMod, integrations, webhooks,
+emojis, stickers, soundboard, and guild application activity (interactions,
+command permissions, and entitlements). Staff embeds use Vietnamese action
+titles and clickable channel, member, and message references. Text edits show
+before and after text when available. Embed changes and visibility changes have
+their own titles. Bulk deletion embeds show the count and affected message IDs.
+Permission changes list permission names, and audit entries show the moderator
+and reason when Discord supplies them.
+
+`DATABASE_EVENT_FLAGS` and `CHANNEL_EVENT_FLAGS` control routing for each
+Gateway event. Restart after editing them. See [event flags](cogs/mod_logs/_event_flags.py)
+and [moderation log setup](README.md#moderation-logs).
 
 ### Area 51 guard
 
@@ -709,7 +755,7 @@ five seconds in both direct commands and UI confirmations.
 | --- | --- | --- | --- |
 | `scam_check` | `mrbeast` | Manage Messages | Reply to a message to inspect whether it is a 1–4 photo dump, how many times that same image set was posted in another channel during the 2-minute window, and any caption-scam signals. Does not delete or timeout |
 
-**Background:** watches guild messages and edits. A near-empty 1–4 image message is a dump. Dumps count only when the file size and pixel size match and that set has already appeared in a different channel during the last two minutes. Same-channel repeats and different images stay watch-only. Matching dumps **1–4** are watch-only, so posting the same set to page-posting, paper-posting, and general does not warn. Dump **5** (and 6, if they cleared the previous warning) sends a public **Xác nhận** button the author must click within **30 seconds**; missing the click deletes the matching dumps, applies a **24-hour timeout**, and opens the staff panel. Dump **7** skips the button and timeouts immediately. Staff panel: `MRBEAST_SCAM_ALERT_CHANNEL` (fallback: `case log_channel`) with Ban / Gỡ timeout / Giữ timeout. Ban is staff-only. Isolated caption scams that already match brand+prize+lure may still be deleted without a timeout. Webhooks are scanned. This bot and other bots are ignored. Members with Administrator or Manage Messages are ignored in production; development still scans them so the filter can be tried from a staff account. The same photo is recognized by file size and pixel size, so a large upload does not have to be downloaded. Logs: `mrbeast_scam_logs`, `mrbeast_scam_incidents`. The image identity stays in the two-minute memory window and is not written to MongoDB.
+**Background:** watches guild messages and edits. A near-empty 1–4 image message is a dump. Dumps count only when the file size and pixel size match and that set has already appeared in a different channel during the last two minutes. Same-channel repeats and different images stay watch-only. Matching dumps **1–4** are watch-only, so posting the same set to page-posting, paper-posting, and general does not warn. Dump **5** (and 6, if they cleared the previous warning) sends a public **Xác nhận** button the author must click within **30 seconds**; missing the click deletes the matching dumps, applies a **24-hour timeout**, and opens the staff panel. Dump **7** skips the button and timeouts immediately. Staff panel channel is this server's `MRBEAST_SCAM_ALERT_CHANNEL` (`setting set_variable MRBEAST_SCAM_ALERT_CHANNEL`), then a legacy shared value, then `case log_channel`. Buttons: Ban / Gỡ timeout / Giữ timeout. Ban is staff-only. Isolated caption scams that already match brand+prize+lure may still be deleted without a timeout. Webhooks are scanned. This bot and other bots are ignored. Members with Administrator or Manage Messages are ignored in production; development still scans them so the filter can be tried from a staff account. The same photo is recognized by file size and pixel size, so a large upload does not have to be downloaded. Logs: `mrbeast_scam_logs`, `mrbeast_scam_incidents`. The image identity stays in the two-minute memory window and is not written to MongoDB.
 
 **Module:** `cogs.mod.*`
 
@@ -727,22 +773,27 @@ No user command. On message, if content matches entries in `data/banned_word_lis
 
 ---
 
-## Announcement settings
+## Guild and shared settings
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `setting` | Administrator, guild only | Announcement settings help |
-| `setting set_variable <NAME>` | Administrator, guild only | Prompt directly for this guild's announcement value and save it as a `STRING` |
-| `setting get_variable <NAME>` | Administrator, guild only | Read this guild's announcement value |
+| `setting` | Administrator, guild only | Guild settings help |
+| `setting set_variable <NAME>` | Administrator, guild only | Prompt for a guild value or a shared Mongo value |
+| `setting get_variable <NAME>` | Administrator, guild only | Read a guild value or a shared Mongo value |
 
-Only `JOIN_CHANNEL`, `RULE_CHANNEL`, `ROLE_CHANNEL`, `BYE_CHANNEL`,
-`WELCOME_GIF_URL`, `GOODBYE_GIF_URL`, and `BANNED_GIF_URL` are accepted. All seven
-are `STRING` values scoped to the current guild and apply immediately. Their
-`(guild_id, name)` records are cached in `bot.guild_vars[guild_id]`. GIF overrides
-fall back to bundled images when absent or invalid. Prompts accept `cancel` and
-expire after 120 seconds. The flat `bot.global_vars` cache remains available for
-legacy features; these commands cannot manage other settings. See README for
-the announcement-only migration.
+Guild names are `JOIN_CHANNEL`, `RULE_CHANNEL`, `ROLE_CHANNEL`, `BYE_CHANNEL`,
+`WELCOME_GIF_URL`, `GOODBYE_GIF_URL`, `BANNED_GIF_URL`,
+`MRBEAST_SCAM_ALERT_CHANNEL`, and `MOD_LOG_CHANNEL`. These `STRING` values are scoped
+to the current guild and apply immediately. Their `(guild_id, name)` records are
+cached in `bot.guild_vars[guild_id]`. Both moderation channel settings accept a
+channel ID or mention. `MOD_LOG_CHANNEL` requires a same-server text channel
+hidden from `@everyone` with bot view, send, and embed permissions. Missing or
+invalid GIF overrides use bundled images. The same commands edit the shared settings in README,
+including channels, roles, `BETA_ROLE_IDS`, Area 51 hours, move icons, and NSFW
+GIF URL lists. Shared records have no `guild_id` and update `bot.global_vars`.
+The reply tells the administrator to reload the cog when that feature reads the
+value only at startup. Prompts accept `cancel` and expire after 120 seconds.
+`.env` secrets are not accepted. See README for the announcement-only migration.
 
 **Module:** `cogs.settings.variable_setting`
 
@@ -779,7 +830,7 @@ bot_status, bot_status set, bot_status show, bot_status reset
 setup, setup check
 triggerreply, triggerreply add, triggerreply update, triggerreply list, triggerreply remove
 afk, afk dynamic, afk time, afk clear, afk check
-random_femboy
+random_femboy, random_femboy list, random_femboy delete
 daily, user_balance, user_transactions, add_tc, remove_tc, set_tc, check_tc
 shop, shop buy, shop inventory, shop use, shop unequip, shop add_role, shop add_badge, shop add_custom_role, shop add_custom_room, shop remove
 tutien, tutien batdau, tutien thucong, tutien huong, tutien dotpha,
@@ -812,7 +863,7 @@ purge, purge_user, clean_before
 slowmode, slowmode check_bypass, slowmode immune, slowmode prominent
 case, case view, case history, case edit, case status, case log_channel
 area51_fire
-setting, setting set_variable, setting get_variable
+setting, setting set_variable, setting get_variable, mod_logs
 ```
 
 **Automatic features:** random bot activity rotation at random 5–15 minute intervals, paused while an Administrator's temporary `bot_status` override is active; welcome and differentiated leave/kick/ban announcements, AFK monitoring, banned-word discipline, booster unboost janitor, birthday announcements, job-reminder and bedtime-reminder loops, bedtime chat replies, giveaway/vote end scheduling, highlight posting when a SFW message reaches `HIGHLIGHT_THRESHOLD` unique non-bot 💀 (Discord-chat PNG to `HIGHLIGHT_CHANNEL`, at most one post per guild every `HIGHLIGHT_MIN_INTERVAL_SECONDS`; Vietnamese congrats reply on the source message; NSFW channels are ignored), Area 51 honeypot, MrBeast photo-dump warnings (same images in another channel; 5th dump / 30s click, 7th dump timeout) and staff decision panel, Lunar New Year greeting, word-game message handling. All departure variants use `BYE_CHANNEL`; View Audit Log permission is required to reliably distinguish kicks from voluntary leaves.
