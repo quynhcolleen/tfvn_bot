@@ -224,12 +224,32 @@ HELP_TOPICS = (
                 ),
             ),
             HelpSection(
-                name="Hoạt động cộng đồng",
+                name="Ảnh femboy",
                 entries=(
                     _entry(
                         "random_femboy",
-                        "Xem ảnh ngẫu nhiên và metadata từ bộ sưu tập femboy.",
+                        "Ảnh ngẫu nhiên từ bộ femboy kèm thông tin mạng xã hội.",
                     ),
+                    _entry(
+                        "random_femboy list",
+                        (
+                            "Duyệt ảnh đã lưu bằng nút Trước và Sau. Bấm Xóa để xác nhận "
+                            "xóa ảnh đang xem. Cần quyền Quản lý tin nhắn."
+                        ),
+                    ),
+                    _entry(
+                        "random_femboy delete",
+                        (
+                            "Xem trước ảnh theo số trong danh sách rồi xác nhận xóa "
+                            "với quyền Quản lý tin nhắn."
+                        ),
+                        "random_femboy delete <số thứ tự>",
+                    ),
+                ),
+            ),
+            HelpSection(
+                name="Hoạt động cộng đồng",
+                entries=(
                     _entry(
                         "vote",
                         "Tạo vote; bot hỏi thời lượng và các lựa chọn khi cần.",
@@ -287,7 +307,7 @@ HELP_TOPICS = (
                 entries=(
                     _entry(
                         "streak",
-                        "Xem chuỗi đang sống của bạn, hoặc với một member.",
+                        "Xem mọi chuỗi đã tính của bạn, hoặc chuỗi với một member.",
                         "streak [@user]",
                     ),
                     _entry(
@@ -296,9 +316,11 @@ HELP_TOPICS = (
                     ),
                 ),
                 note=(
-                    "Ngày theo UTC+7. Mention, trả lời, hoặc 5 phút voice chung. "
-                    "Bỏ một ngày thì chuỗi đứt. Mốc 3, 7, 30, 100 ngày ping cả hai "
-                    "trong kênh đó."
+                    "Ngày theo UTC+7. Hai người trả lời nhau trong ngày, hoặc "
+                    "cùng vào một kênh voice/stage (kênh AFK không tính). "
+                    "Bỏ một ngày thì chuỗi đứt. `streak @user` có lịch 16 tuần, "
+                    "thứ chạy dọc. Mỗi mốc 3, 7, 30, 100, 365 ngày "
+                    "chỉ ping một lần cho mỗi cặp, trong kênh đó."
                 ),
             ),
             HelpSection(
@@ -1063,9 +1085,18 @@ HELP_TOPICS = (
             ),
             HelpSection(
                 name="An toàn & bảo trì",
+                entries=(
+                    _entry(
+                        "mod_logs",
+                        "Bật, tắt hoặc xem nhật ký kiểm duyệt của server — Admin.",
+                        "mod_logs [on|off]",
+                    ),
+                ),
                 note=(
                     "• Bộ lọc từ cấm ghi log, cảnh cáo và xóa tin vi phạm.\n"
-                    "• Dump ảnh lần 3 trong 2 phút: cảnh báo bấm trong 30s, hết giờ timeout 24h; lần 5 timeout ngay, bảng Ban/Gỡ/Giữ cho min mót.\n"
+                    "• Nhật ký Discord lưu hoạt động server vào MongoDB. Admin có thể đặt kênh riêng "
+                    "với `setting set_variable MOD_LOG_CHANNEL`.\n"
+                    "• Cùng một bộ ảnh ở kênh khác, lần 5 trong 2 phút: cảnh báo bấm trong 30s, hết giờ timeout 24h; lần 7 timeout ngay, bảng Ban/Gỡ/Giữ cho min mót.\n"
                     "• Area 51 theo dõi honeypot, cho phép hủy ban, tự dọn và gửi nhắc định kỳ.\n"
                     "• Booster janitor dọn custom role/room sau khi member ngừng boost."
                 ),
@@ -1107,14 +1138,12 @@ HELP_TOPICS = (
                 entries=(
                     _entry(
                         "kick",
-                        "Mention kick ngay; reply mở bảng — Kick Members.",
-                        "kick [@user] [lý do] · reply + kick",
+                        "Chọn lý do và xác nhận kick — Kick Members.",
+                        "kick @user [lý do] · reply + kick",
                     ),
                     _entry(
                         "ban",
-                        (
-                            "Mention ban ngay, xóa tin 24 giờ; reply mở tùy chọn — Ban Members."
-                        ),
+                        "Chọn thời gian xóa tin, lý do và xác nhận ban — Ban Members.",
                         "ban @user [lý do] · reply + ban",
                     ),
                     _entry(
@@ -1204,7 +1233,7 @@ HELP_TOPICS = (
                     ),
                     _entry(
                         "verified",
-                        "Gán role xác minh đã cấu hình — cần Manage Roles.",
+                        "Gán role xác minh và lưu mod — cần Manage Roles.",
                         "verified @user",
                     ),
                     _entry(
@@ -1306,7 +1335,7 @@ HELP_TOPICS = (
                     _entry(
                         "operation_dashboard",
                         (
-                            "Doctor/audit — Admin; chủ bot xem/rời server khác "
+                            "Doctor, audit, nhật ký xác minh — Admin; chủ bot xem/rời server khác "
                             "+ lịch sử kết nối."
                         ),
                     ),
@@ -1314,15 +1343,15 @@ HELP_TOPICS = (
                         "leave",
                         "Cho bot rời server ngay, không xác nhận — Administrator.",
                     ),
-                    _entry("setting", "Biến thông báo server — Admin."),
+                    _entry("setting", "Biến cấu hình — Admin."),
                     _entry(
                         "setting set_variable",
-                        "Đặt biến thông báo server — Admin.",
+                        "Đặt biến cấu hình — Admin.",
                         "setting set_variable <NAME>",
                     ),
                     _entry(
                         "setting get_variable",
-                        "Đọc biến thông báo server — Admin.",
+                        "Đọc biến cấu hình — Admin.",
                         "setting get_variable <NAME>",
                     ),
                 ),
@@ -1436,7 +1465,7 @@ HELP_TOPICS = (
                     ),
                     _entry(
                         "scam_check",
-                        "Reply tin dump ảnh; không xử lý — Manage Messages.",
+                        "Reply tin cùng ảnh ở kênh khác; không xử lý — Manage Messages.",
                         aliases=("mrbeast",),
                     ),
                 ),

@@ -9,7 +9,16 @@ from cogs.booster._custom_resource_ui import (
     BoosterRoleEditorView,
     RoleDesignDraft,
 )
-from cogs.booster._role_colors import RoleColorSpec, parse_role_color_args
+from cogs.booster._role_colors import (
+    RoleColorSpec,
+    apply_role_colors,
+    parse_role_color_args,
+    role_color_payload,
+)
+from cogs.roles._personal_roles import (
+    DELETED_PERSONAL_ROLE_MESSAGE,
+    clear_deleted_personal_role,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -89,7 +98,8 @@ class BoosterCustomRoleUpdateCog(commands.Cog):
             return None, None, "Bạn chưa có custom role. Hãy tạo trước."
 
         role_id = record.get("role_id")
-        role = guild.get_role(role_id)
+        role = guild.get_role(role_id) if isinstance(role_id, int) else None
+        confirmed_missing = False
         if role is None and isinstance(role_id, int):
             try:
                 fetched_roles = await guild.fetch_roles()
@@ -108,7 +118,13 @@ class BoosterCustomRoleUpdateCog(commands.Cog):
                 ),
                 None,
             )
+            confirmed_missing = role is None
         if role is None:
+            if confirmed_missing:
+                clear_deleted_personal_role(
+                    self.collection, guild, member.id, role_id
+                )
+                return record, None, DELETED_PERSONAL_ROLE_MESSAGE
             return record, None, "Không tìm thấy role. Hãy tạo lại custom role."
         if role.is_default() or role.managed:
             return (
@@ -186,18 +202,43 @@ class BoosterCustomRoleUpdateCog(commands.Cog):
             if icon_error:
                 return BoosterActionResult(False, icon_error)
 
-            edit_kwargs: dict[str, object] = {
-                "name": role_name,
-                "reason": (
-                    f"Booster custom role update for {member} ({member.id})"
-                ),
-                **color_spec.edit_kwargs(),
-            }
-            if icon_attachment is not None:
-                edit_kwargs["display_icon"] = icon_bytes
+            async def edit_role(
+                spec: RoleColorSpec,
+                *,
+                allow_gradient: bool,
+            ) -> None:
+                edit_kwargs: dict[str, object] = {
+                    "name": role_name,
+                    "reason": (
+                        f"Booster custom role update for {member} ({member.id})"
+                    ),
+                    **role_color_payload(
+                        spec,
+                        allow_gradient=allow_gradient,
+                        edit=True,
+                    ),
+                }
+                if icon_attachment is not None:
+                    edit_kwargs["display_icon"] = icon_bytes
+                await role.edit(**edit_kwargs)
 
             try:
-                await role.edit(**edit_kwargs)
+                _role, color_spec, gradient_warning = await apply_role_colors(
+                    color_spec,
+                    guild,
+                    edit_role,
+                )
+            except discord.NotFound:
+                logger.info(
+                    "Booster role %s was already deleted in guild %s for user %s.",
+                    role.id,
+                    guild.id,
+                    member.id,
+                )
+                clear_deleted_personal_role(
+                    self.collection, guild, member.id, role.id
+                )
+                return BoosterActionResult(False, DELETED_PERSONAL_ROLE_MESSAGE)
             except discord.Forbidden:
                 return BoosterActionResult(
                     False,
@@ -213,6 +254,8 @@ class BoosterCustomRoleUpdateCog(commands.Cog):
                 return BoosterActionResult(False, "Đã xảy ra lỗi khi cập nhật role.")
 
             warnings: list[str] = []
+            if gradient_warning:
+                warnings.append(gradient_warning)
             if role not in member.roles:
                 try:
                     await member.add_roles(

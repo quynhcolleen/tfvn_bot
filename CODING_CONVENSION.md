@@ -86,17 +86,25 @@ Use environment variables for credentials and process-level boot settings:
 - `ENVIRONMENT` and `COMMAND_PREFIX`
 - Process-level extension controls such as `DISABLED_COGS`
 
-Use MongoDB `global_variables` for feature configuration. Only the seven welcome
-and departure keys in `ANNOUNCEMENT_VARIABLES` are guild-specific. They use
-integer `guild_id` plus `name`, `type`, and `value`, with a unique `(guild_id, name)`
-index, and are cached in `bot.guild_vars[guild_id]`. Read them through
-`get_guild_variable` or `get_guild_variables` with the actual event/command guild;
-resolve at use time without falling back to legacy shared values.
+Use MongoDB `global_variables` for feature configuration. Guild-specific keys are
+the seven welcome and departure keys in `ANNOUNCEMENT_VARIABLES` plus
+`MRBEAST_SCAM_ALERT_CHANNEL` and `MOD_LOG_CHANNEL`. They use integer `guild_id`
+plus `name`, `type`, and `value`, with a unique `(guild_id, name)` index, and are cached in
+`bot.guild_vars[guild_id]`. Read them through `get_guild_variable` or
+`get_guild_variables` with the actual event/command guild. Announcement lookups
+do not fall back to legacy shared values. The MrBeast alert channel uses the
+guild value when that channel resolves, then the legacy shared value, then the
+case log channel. The moderation log channel comes from the event guild's
+`MOD_LOG_CHANNEL`. Validate the destination's guild and permissions before sending.
 
-The settings commands accept only `JOIN_CHANNEL`, `RULE_CHANNEL`, `ROLE_CHANNEL`,
-`BYE_CHANNEL`, `WELCOME_GIF_URL`, `GOODBYE_GIF_URL`, and `BANNED_GIF_URL`. All seven
-are `STRING` values entered through a direct value prompt. Both commands require
-Administrator and a guild context; no shared-setting command path is provided.
+The settings commands accept those guild keys and the shared keys in
+`SHARED_SETTINGS` (`cogs/settings/_editable_settings.py`): birthday, highlight,
+Area 51, booster placement, word-game channels, verification and NSFW role IDs,
+`BETA_ROLE_IDS`, move icons, and NSFW GIF URL lists. Guild keys are `STRING`
+values. Shared keys keep their `STRING` or `ARRAY` type and are stored without
+`guild_id`. Channel and role values accept an ID or mention. Both commands
+require Administrator and a guild context. Process environment variables and
+secrets stay in `.env`.
 
 Legacy unscoped `{name, type, value}` records continue to load into the flat
 `bot.global_vars` map for existing features. Missing required announcement settings

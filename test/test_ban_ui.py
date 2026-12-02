@@ -329,13 +329,15 @@ class TestBanWorkflow(unittest.IsolatedAsyncioTestCase):
 
 
 class TestBanCommandDispatch(unittest.IsolatedAsyncioTestCase):
-    async def test_explicit_member_bans_without_ui_and_keeps_legacy_deletion(self) -> None:
+    async def test_explicit_member_bans_only_after_confirmation(self) -> None:
         guild, moderator, target = make_fixture()
         cog = BanCog(SimpleNamespace())
         cog._resolve_reply_target = AsyncMock()
         ctx = make_context(guild, moderator)
 
-        with patch("cogs.mod.ban.record_case", new=AsyncMock(return_value=7)):
+        with patch(
+            "cogs.mod.ban.record_case", new_callable=AsyncMock, return_value=7
+        ) as record_case:
             await cog.ban_member.callback(
                 cog,
                 ctx,
@@ -343,18 +345,38 @@ class TestBanCommandDispatch(unittest.IsolatedAsyncioTestCase):
                 reason="  supplied   reason  ",
             )
 
-        cog._resolve_reply_target.assert_not_awaited()
-        ctx.reply.assert_awaited_once()
-        kwargs = ctx.reply.await_args.kwargs
-        self.assertNotIn("view", kwargs)
+            cog._resolve_reply_target.assert_not_awaited()
+            ctx.reply.assert_awaited_once()
+            kwargs = ctx.reply.await_args.kwargs
+            view = kwargs["view"]
+            self.assertIsInstance(view, BanWorkflowView)
+            self.assertEqual(view.target_id, target.id)
+            self.assertEqual(view.initial_reason, "supplied reason")
+            self.assertIs(view.message, ctx.reply.return_value)
+            self.assertFalse(kwargs["mention_author"])
+            target.ban.assert_not_awaited()
+
+            view.delete_hours_select._values = ["6"]
+            await view.delete_hours_select.callback(make_interaction(guild, moderator))
+            view.reason_select._values = ["provided"]
+            await view.reason_select.callback(make_interaction(guild, moderator))
+            self.assertEqual(view.step, "confirm")
+            target.ban.assert_not_awaited()
+            record_case.assert_not_awaited()
+
+            interaction = make_interaction(guild, moderator)
+            await view.confirm_button.callback(interaction)
+
         target.ban.assert_awaited_once_with(
             reason="supplied reason (Requested by moderator)",
-            delete_message_seconds=86400,
+            delete_message_seconds=6 * 3600,
         )
-        self.assertIn("Case #7", ctx.reply.await_args.args[0])
-        self.assertFalse(kwargs["mention_author"])
+        record_case.assert_awaited_once()
+        self.assertIn(
+            "Case #7", interaction.edit_original_response.await_args.kwargs["content"]
+        )
 
-    async def test_direct_ban_still_rejects_higher_role(self) -> None:
+    async def test_explicit_ban_rejects_higher_role(self) -> None:
         guild, moderator, target = make_fixture()
         target.top_role.position = moderator.top_role.position
         cog = BanCog(SimpleNamespace())
@@ -365,19 +387,23 @@ class TestBanCommandDispatch(unittest.IsolatedAsyncioTestCase):
         target.ban.assert_not_awaited()
         self.assertNotIn("view", ctx.reply.await_args.kwargs)
 
-    async def test_explicit_member_without_reason_uses_legacy_default(self) -> None:
+    async def test_explicit_member_without_reason_can_cancel_ban(self) -> None:
         guild, moderator, target = make_fixture()
         cog = BanCog(SimpleNamespace())
         ctx = make_context(guild, moderator)
 
-        with patch("cogs.mod.ban.record_case", new=AsyncMock(return_value=None)):
+        with patch("cogs.mod.ban.record_case", new_callable=AsyncMock) as record_case:
             await cog.ban_member.callback(cog, ctx, target)
 
-        target.ban.assert_awaited_once_with(
-            reason="Không có lý do cụ thể (Requested by moderator)",
-            delete_message_seconds=86400,
-        )
-        self.assertNotIn("view", ctx.reply.await_args.kwargs)
+            view = ctx.reply.await_args.kwargs["view"]
+            self.assertEqual(view.step, "delete")
+            self.assertIsNone(view.initial_reason)
+            await view.cancel_button.callback(make_interaction(guild, moderator))
+
+        self.assertTrue(view.is_finished())
+        target.ban.assert_not_awaited()
+        guild.ban.assert_not_awaited()
+        record_case.assert_not_awaited()
 
     async def test_reply_author_is_used_when_member_is_omitted(self) -> None:
         guild, moderator, target = make_fixture()

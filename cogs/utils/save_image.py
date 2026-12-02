@@ -33,7 +33,7 @@ class SaveImageCog(commands.Cog):
                 "attachment_id": att.id,
                 "filename": att.filename,
                 "image_collection": image_collection_name,
-                "url": att.url,                    # permanent
+                "url": att.url,
                 "proxy_url": att.proxy_url,
                 "metadata": metadata_dict,
                 "saved_at": discord.utils.utcnow()

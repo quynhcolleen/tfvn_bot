@@ -7,8 +7,9 @@ This document maps the maintained repository files and explains where each behav
 1. `main.py` loads `.env`, creates the prefix-based `commands.Bot`, enables member and message-content intents, attaches the MongoDB database from `db.py`, and owns graceful SIGINT/SIGTERM command draining.
 2. `DataLoader` loads shared lists from `data/` onto the bot instance.
 3. In production, every public Python module below `cogs/` is discovered recursively. Development uses the ignored `dev_cogs.txt`. Both use the database selected by `DB_NAME`. Selected extensions and safe startup failure types are retained in memory for diagnostics; disabled modules are excluded and current loaded extensions take precedence over stale failure records.
-4. `cogs.settings.variable_setting` is loaded first when selected, populating `bot.guild_vars[guild_id]` with announcement settings and retaining the flat `bot.global_vars` cache for legacy features. Welcome and departure announcements read their current guild's values through `cogs.settings._guild_variables`.
+4. `cogs.settings.variable_setting` loads first when selected. It populates `bot.guild_vars[guild_id]` with announcement settings, `MOD_LOG_CHANNEL`, and `MRBEAST_SCAM_ALERT_CHANNEL`. The guild features read these values through `cogs.settings._guild_variables`. The MrBeast filter checks the guild cache before the legacy shared value. Shared settings listed in `cogs/settings/_editable_settings.py` still use `bot.global_vars`.
 5. Each extension registers commands, listeners, views, or scheduled tasks through `async def setup(bot)`.
+6. When `cogs.mod_logs.mod_logs` loads, it wraps enabled Discord.py Gateway parsers so capture can read cached state before an update. It routes each event through `DATABASE_EVENT_FLAGS` and `CHANNEL_EVENT_FLAGS` in `cogs/mod_logs/_event_flags.py`. After Discord.py fetches the application flags, `main.py` requests presence before Identify if either presence destination is enabled and the application grants it.
 
 ## Repository Tree and Responsibilities
 
@@ -90,6 +91,7 @@ tfvn_bot/
 │   ├── test_giveaway_ui.py         Giveaway create panel, role settings, modal, and permission checks
 │   ├── test_doctor.py              Environment, feature, permission, and runtime diagnostics
 │   ├── test_guild_variables.py     Announcement settings isolation, prompts, permissions, and migration
+│   ├── test_mod_logs.py            Gateway dispatch, settings, replay, embed, and delivery regression tests
 │   ├── test_guild_announcements.py Guild welcome destinations, GIF overrides, and live updates
 │   ├── test_extension_loading.py   Selected extensions and safe startup-failure diagnostics
 │   ├── test_cultivation.py         Tiên Lộ calculations, dashboard panels, and persistence tests
@@ -108,7 +110,7 @@ tfvn_bot/
 │   ├── test_hash_verification.py    Signed proof, forgery, tamper, producer, and privacy tests
 │   ├── test_softotp.py              Soft OTP challenge codes, commands, UI, and permission tests
 │   ├── test_meter_number_bars.py   unittest coverage for signed meter formatting
-│   ├── test_operation_dashboard.py Health/audit, Doctor access/pagination, and owner UI tests
+│   ├── test_operation_dashboard.py Health/audit, verification journal, Doctor access/pagination, and owner UI tests
 │   ├── test_role_exam.py           Role-exam invitation, UI, safety, and role-grant tests
 │   ├── test_role_exam_helpers.py   Role-exam JSON validation, shuffling, and scoring tests
 │   ├── test_word_game_leaderboard.py Vua Tiếng Việt / Nối Từ win ranking and top commands
@@ -135,13 +137,13 @@ tfvn_bot/
     │   └── goodbye.py              Unified leave/kick/ban departure announcement
     ├── booster/
     │   ├── _custom_resource_ui.py Guided booster role/room views, selects, and modals
-    │   ├── _role_colors.py         Solid/gradient role-color parsing helper
+    │   ├── _role_colors.py         Solid/gradient role-color parsing and gradient fallback
     │   ├── _room_helpers.py        Shared category validation and private room overwrites
     │   ├── create_custom_role.py   Booster-owned custom role creation
     │   ├── update_custom_role.py   Booster custom role edits
     │   ├── create_custom_room.py   Booster private voice-room creation
     │   └── janitor_unboosted.py    Scheduled cleanup after boosts expire
-    ├── cotd/random_femboy.py       Random saved image and social metadata lookup
+    ├── cotd/random_femboy.py       Random image lookup, numbered browsing, and confirmed deletion
     ├── cultivation/
     │   ├── __init__.py             Cultivation package marker
     │   ├── cultivation.py          Tiên Lộ commands, dashboard, and atomic persistence
@@ -161,7 +163,7 @@ tfvn_bot/
     │   ├── shop_custom_role.py     Renewable custom roles, designer, expiry and leave cleanup
     │   └── shop_custom_room.py     Renewable private rooms, editor, expiry and leave cleanup
     ├── roles/
-    │   ├── _personal_roles.py      Shared resource locks and verified Discord role/room lookup
+    │   ├── _personal_roles.py      Shared locks, role lookup, and anchor placement
     │   └── _role_safety.py         Privileged-permission denylist for roles the bot may assign
     ├── discipline/discipline.py    Banned-word listener, logging, warning, and deletion
     ├── funny_things/
@@ -195,7 +197,7 @@ tfvn_bot/
     │   ├── user_interaction.py        Social actions, avatar display, and rankings
     │   ├── marriage.py                Propose/divorce/status, couple XP ranks
     │   ├── _marriage_helpers.py       Pure level/rank/XP helpers for marriage
-    │   ├── interact_streak.py         Pair streaks from mentions, replies, and shared voice
+    │   ├── interact_streak.py         Pair streaks from mutual replies and shared voice
     │   ├── _interact_streak_helpers.py Pure Vietnam-date, pair, and credit rules for streaks
     │   ├── triggered_reply.py          Persistent phrase-triggered replies
     │   ├── _trigger_reply_helpers.py   Rule parsing and matching helpers
@@ -245,10 +247,20 @@ tfvn_bot/
     │   ├── slowmode.py              Slow-mode inspection and guarded overrides
     │   ├── unban.py                     Reply/user-ID unban and reinvite orchestration
     │   ├── warn.py                      Warning commands
-    │   ├── verified.py                  Verified role grant/revoke and member self-unverify confirmation
+    │   ├── _verification_log.py         Append-only verified-role approval journal
+    │   ├── verified.py                  Verified role grant/revoke, approval journal, and member self-unverify confirmation
     │   ├── area_51_guard.py             Honeypot channel, cancel view, bans, and reminders
-    │   ├── _mrbeast_scam_helpers.py     Photo-dump candidate, caption scorer, 3rd/5th dump ladder
-    │   └── mrbeast_scam.py              Cross-channel image-dump timeout and staff decision panel
+    │   ├── _mrbeast_scam_helpers.py     Photo-dump candidate, same-image fingerprint, 5th/7th cross-channel ladder
+    │   └── mrbeast_scam.py              Same-image cross-channel timeout and staff decision panel
+    ├── mod_logs/
+    │   ├── mod_logs.py                 Gateway parser hooks and bounded MongoDB/Discord delivery workers
+    │   ├── _event_flags.py             Per-event database and staff-channel flags
+    │   ├── _events.py                  Guild/ID extraction, detail capture, and replay keys
+    │   ├── _snapshots.py               Previous values from Discord.py's cache
+    │   ├── _audit.py                   Recent Discord audit context for related events
+    │   ├── _channel.py                 Guild text channel and permission validation
+    │   ├── _embed_labels.py            Vietnamese event, field, and permission labels
+    │   └── _embeds.py                  Staff embed layout, change summaries, and batch limits
     ├── nsfw/
     │   ├── __init__.py             NSFW extension package marker
     │   ├── r34.py                       Age-gated Rule34 API search
@@ -265,13 +277,14 @@ tfvn_bot/
     │   ├── _operation_helpers.py        Audit ranges, sanitization, and safe CSV generation
     │   ├── _setup_helpers.py           Pure setup-check result and ID helpers
     │   ├── heartbeat.py                 Latency/health command
-    │   ├── operation_dashboard.py       Health/audit UI, private Doctor, and Bot owner guild/lifecycle panels
+    │   ├── operation_dashboard.py       Health/audit UI, verification journal, private Doctor, and Bot owner guild/lifecycle panels
     │   ├── server_stats.py              In-memory uptime and command/error counts
     │   ├── setup_check.py               Manage Guild diagnostic summary using the shared Doctor collector
     │   └── leave.py                     Administrator-controlled guild departure
     ├── settings/
-    │   ├── variable_setting.py         Announcement-only settings commands and legacy cache loading
-    │   └── _guild_variables.py         Seven-key announcement whitelist, guild lookups, and unique index
+    │   ├── variable_setting.py         Guild and shared settings commands, plus cache loading
+    │   ├── _editable_settings.py       Shared Mongo settings the settings commands can edit
+    │   └── _guild_variables.py         Guild setting whitelist, channel ID normalization, lookups, and unique index
     └── utils/
         ├── giveaway.py                  Persistent views, entries, scheduling, rerolls, and guild role settings
         ├── _giveaway_helpers.py         Duration/prize parsing, blacklist/bonus weights, and weighted draws
@@ -339,19 +352,41 @@ files without downloading.
 
 MongoDB collections are created lazily. Major groups are:
 
-- Configuration: announcement records in `global_variables` use
+- Guild configuration in `global_variables` uses
   `{guild_id, name, type: "STRING", value}` with a partial unique `(guild_id, name)`
-  index for numeric guild IDs. The seven allowed keys are `JOIN_CHANNEL`,
+  index for numeric guild IDs. The allowed keys are `JOIN_CHANNEL`,
   `RULE_CHANNEL`, `ROLE_CHANNEL`, `BYE_CHANNEL`, `WELCOME_GIF_URL`,
-  `GOODBYE_GIF_URL`, and `BANNED_GIF_URL`. Administrator commands can only read/write
-  these values for their current guild; the set command prompts directly for
-  the value. `migrate_guild_variables.py` previews legacy announcement copies
-  by default and writes only with `--apply`. Other legacy unscoped records still
-  populate the flat `bot.global_vars` cache for compatibility. `moderation_config`
-  remains independently guild-scoped
+  `GOODBYE_GIF_URL`, `BANNED_GIF_URL`, `MRBEAST_SCAM_ALERT_CHANNEL`, and `MOD_LOG_CHANNEL`.
+  Administrator commands read and write these values for their current guild.
+  The same commands also edit the shared settings in `_editable_settings.py`;
+  those rows stay unscoped `{name, type, value}` records in `bot.global_vars`.
+  Both moderation channels are stored as channel IDs. `migrate_guild_variables.py`
+  previews legacy announcement copies by default and writes only with `--apply`.
+  `moderation_config` remains independently guild-scoped
+- Guild activity in `mod_logs` stores `guild_id`, `event_name`, UTC `captured_at`,
+  Discord IDs, and event details. Its `(guild_id, captured_at)` index supports
+  recent activity queries. The SHA-256 `_id` uses the guild and event name with
+  a Discord occurrence ID or Gateway session and sequence. Batched `$setOnInsert`
+  upserts preserve the first capture on replay. Separate bounded queues deliver
+  MongoDB writes and staff embeds. Each staff send resolves `MOD_LOG_CHANNEL`
+  from the live guild settings and rechecks access. Failed deliveries and queue
+  overflow are counted in `bot.log`.
+
+  `mod_logs.py` owns `mod_logs [on|off]` and stores one boolean `enabled` value
+  per guild in `mod_log_config`, keyed by guild `_id`. Logging defaults to on
+  when the guild has no record. The cog loads saved preferences before recording
+  events. Both delivery workers check the current preference before each batch.
+
+  Available Gateway dispatches cover messages, pins, reactions, polls, typing,
+  presence, guild changes, channels and overwrites, threads, roles, members,
+  bans, audit entries, voice and stages, invites, scheduled events, AutoMod,
+  integrations, webhooks, emojis, stickers, soundboard, and guild application
+  activity. `_event_flags.py` lists the exact dispatch names. The capture omits
+  Gateway credentials and keeps relevant cached values in `details.before`.
+  [Moderation log setup](README.md#moderation-logs)
 - Economy: `user_accounts` (including versioned `cultivation` state), `daily_rewards_logs`, `transaction_logs`, `shop_items`, `shop_inventory`, `shop_custom_roles`, `shop_custom_rooms`, `shop_migrations`
 - Cultivation audit: append-only `cultivation_events`; TC exchanges also write `transaction_logs`
-- Social state: `interactions`, `nsfw_settings`, `images`, `marriages`, `marriage_proposals`, `triggered_replies`, `interaction_streaks`. Pair streaks are unique per guild `(user_a, user_b)` with Vietnam calendar dates (UTC+7); a chain stays live if `last_active_date` is today or yesterday. Current counts of 3, 7, 30, or 100 ping both members in the channel that credited the day
+- Social state: `interactions`, `nsfw_settings`, `images`, `marriages`, `marriage_proposals`, `triggered_replies`, `interaction_streaks`. Pair streaks are unique per guild `(user_a, user_b)` with Vietnam calendar dates (UTC+7); a chain stays live if `last_active_date` is today or yesterday. A day counts when both members reply to each other that date (`pending_reply_date` and `pending_reply_ids` until both have replied) or both join the same non-AFK voice or stage channel. Credited days are kept on `active_dates` for the `streak @user` weekday board. Current counts of 3, 7, 30, 100, or 365 ping both members in the channel that credited the day, once per milestone per pair (`announced_milestones`; older rows treat every milestone at or below the stored streak as already noticed). `streak` lists every credited pair for the caller, including broken chains; `streak @user` shows one pair
 - Soft OTP issuances: `softotp_issuances` stores guild/member/challenge bindings for `tfotp1.<key-id>.<unix>.<code>` tokens. Lookup `_id` is a SHA-256 of guild, challenge, key ID, issue time, and code; the user ID stays out of the token. Verify authenticates only the active HMAC key and does not scan the guild. Unique `(guild_id, user_id, challenge)` prevents duplicate live codes per member
 - Content provenance: `hash_verifications` stores immutable, guild-scoped
   femboy-card and quote snapshots. New records use their signed 128-bit token ID
@@ -381,8 +416,9 @@ MongoDB collections are created lazily. Major groups are:
   sleep minutes, announcement channel, next UTC deadline, local-date deduplication,
   and audit timestamps; unique guild/member and due-time indexes enforce one schedule
   per member and support the minute scheduler
-- AFK and moderation: `afk_reminders`, `afk_pings`, `discipline_logs`, `old_roles`, `warnings`, `moderation_cases`, `mrbeast_scam_logs`, `mrbeast_scam_incidents`. Photo-dump raids count the same author's 1–4 image dumps in a two-minute window: the 3rd dump sends a 30-second confirm button (missed click → 24h timeout), the 5th dump timeouts immediately and opens a persistent staff panel; Ban / Gỡ timeout / Giữ timeout CAS `pending` incidents. Alert channel is `MRBEAST_SCAM_ALERT_CHANNEL` with fallback to `moderation_config.log_channel_id`
+- AFK and moderation: `afk_reminders`, `afk_pings`, `discipline_logs`, `old_roles`, `warnings`, `moderation_cases`, `mrbeast_scam_logs`, `mrbeast_scam_incidents`. Photo-dump raids count the same author's repeated 1–4 image set only when the same file size and pixel size appear in another channel inside a two-minute window: the 5th matching dump sends a 30-second confirm button (missed click → 24h timeout), the 7th timeouts immediately and opens a persistent staff panel; same-channel repeats and different images stay on watch. Ban / Gỡ timeout / Giữ timeout CAS `pending` incidents. Alert channel is this guild's `MRBEAST_SCAM_ALERT_CHANNEL`, then the legacy shared value, then `moderation_config.log_channel_id`
 - Operations audit: `operation_logs` stores guild-scoped recognized prefix-command outcomes and dashboard export/prune actions; records have no automatic TTL and are removed only through the Administrator dashboard
+- Verification approvals: `verification_logs` stores one append-only guild-scoped row each time `verified` newly grants the configured role. The row records the moderator, member, role, channel, and command message. `_id` is `verified:{guild_id}:{message_id}`, so a retried write does not duplicate the approval. Rows have no TTL, are not pruned with `operation_logs`, and are excluded from guild audit browsing and CSV export. `unverified` and `self_unverified` do not write rows. Administrators read the journal from `operation_dashboard` through **Nhật ký xác minh**
 - Bot lifecycle: `bot_lifecycle_events` stores global, append-only `initial_ready`,
   `reidentified`, and `resumed` events indefinitely. The Bot owner dashboard reads
   the newest 10 events for the current environment. This collection is separate
