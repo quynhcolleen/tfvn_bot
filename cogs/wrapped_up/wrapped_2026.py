@@ -139,11 +139,12 @@ class WrappedLauncher(discord.ui.View):
             )
             if view.has_pages:
                 self.cog.track_view(view)
-            view.message = await interaction.edit_original_response(
-                embed=view.current_embed(guild, member),
-                view=view if view.has_pages else None,
-                allowed_mentions=NO_MENTIONS,
-            )
+            view.message = await view.edit_current_page(interaction)
+            if view.message is None:
+                await interaction.edit_original_response(
+                    content=UNAVAILABLE, allowed_mentions=NO_MENTIONS,
+                )
+                return
             await self.disable_button()
             self.stop()
 

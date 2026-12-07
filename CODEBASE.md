@@ -290,7 +290,8 @@ tfvn_bot/
     ├── wrapped_up/
     │   ├── wrapped_2026.py               Public launcher and bounded reads of the private recap
     │   ├── _wrapped_2026_data.py         Shared aggregate validation and collection names
-    │   └── _wrapped_2026_ui.py           Nine-screen private recap view and channel permission checks
+    │   ├── _wrapped_2026_card.py         Portrait PNG rendering with Pillow and bundled fonts
+    │   └── _wrapped_2026_ui.py           Private card navigation, text fallback, and channel permission checks
     └── utils/
         ├── giveaway.py                  Persistent views, entries, scheduling, rerolls, and guild role settings
         ├── _giveaway_helpers.py         Duration/prize parsing, blacklist/bonus weights, and weighted draws

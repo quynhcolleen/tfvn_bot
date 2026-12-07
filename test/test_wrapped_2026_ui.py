@@ -2,7 +2,7 @@ import asyncio
 from datetime import date
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
@@ -43,25 +43,38 @@ STATS = {
 
 
 def make_interaction(guild: MagicMock, member: MagicMock) -> SimpleNamespace:
+    defer = AsyncMock()
     return SimpleNamespace(
         guild=guild,
         guild_id=guild.id,
         user=member,
+        app_permissions=discord.Permissions(attach_files=True),
         response=SimpleNamespace(
-            defer=AsyncMock(),
-            edit_message=AsyncMock(),
+            defer=defer,
             send_message=AsyncMock(),
-            is_done=lambda: False,
+            is_done=lambda: defer.await_count > 0,
         ),
         followup=SimpleNamespace(send=AsyncMock()),
+        edit_original_response=AsyncMock(),
     )
 
 
 class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.guild = MagicMock(spec=discord.Guild, id=GUILD_ID)
-        self.member = MagicMock(spec=discord.Member, id=MEMBER_ID)
+        self.member = MagicMock(spec=discord.Member, id=MEMBER_ID, display_name="Thành viên")
         self.view = self.make_view()
+        self.render = self.enterContext(patch(
+            "cogs.wrapped_up._wrapped_2026_ui.render_wrapped_card",
+            return_value=b"\x89PNG\r\n\x1a\n",
+        ))
+
+        async def call_renderer(renderer, **kwargs):
+            return renderer(**kwargs)
+
+        self.enterContext(patch(
+            "cogs.wrapped_up._wrapped_2026_ui.to_thread", side_effect=call_renderer,
+        ))
 
     def make_view(self, **overrides: object) -> Wrapped2026View:
         settings = {
@@ -96,7 +109,7 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
 
     def assert_private_notice(self, interaction: SimpleNamespace) -> None:
         self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
-        interaction.response.edit_message.assert_not_awaited()
+        interaction.edit_original_response.assert_not_awaited()
 
     async def test_all_screens_present_the_assigned_stats(self) -> None:
         self.guild.get_channel.return_value = self.make_channel()
@@ -129,13 +142,21 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
         interaction = make_interaction(self.guild, self.member)
         await self.view.previous_button.callback(interaction)
         interaction.response.defer.assert_awaited_once_with()
-        interaction.response.edit_message.assert_not_awaited()
+        interaction.edit_original_response.assert_not_awaited()
 
         interaction = make_interaction(self.guild, self.member)
         await self.view.next_button.callback(interaction)
-        edit = interaction.response.edit_message.await_args.kwargs
+        interaction.response.defer.assert_awaited_once_with()
+        edit = interaction.edit_original_response.await_args.kwargs
         self.assertIs(edit["view"], self.view)
-        self.assertEqual(edit["embed"].title, PAGE_TITLES[1])
+        self.assertEqual(edit["embed"].image.url, "attachment://wrapped-2026-2.png")
+        self.assertEqual(len(edit["attachments"]), 1)
+        file = edit["attachments"][0]
+        self.assertEqual(file.filename, "wrapped-2026-2.png")
+        self.assertIn(PAGE_TITLES[1], file.description)
+        self.assertIn("02/01/2026", file.description)
+        self.assertIs(self.view.message, interaction.edit_original_response.return_value)
+        self.assertEqual(self.render.call_args.kwargs["page"], 1)
         self.assertFalse(self.view.previous_button.disabled)
 
         for _ in range(7):
@@ -237,6 +258,59 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
             embed = view.current_embed(self.guild, self.member)
             self.assertIn("Chưa có dữ liệu độ dài tin nhắn", embed.description)
 
+    async def test_image_only_links_to_readable_messages_and_passes_safe_channel_names(self) -> None:
+        self.view.page = 7
+        self.guild.get_channel.return_value = self.make_channel()
+        await self.view.edit_current_page(make_interaction(self.guild, self.member))
+        self.assertEqual(self.render.call_args.kwargs["channels"], [("tro-chuyen", 900)])
+
+        self.guild.get_channel.return_value = self.make_channel(public=False)
+        await self.view.edit_current_page(make_interaction(self.guild, self.member))
+        self.assertEqual(self.render.call_args.kwargs["channels"], [])
+
+        self.view.page = 8
+        self.guild.get_channel.return_value = self.make_channel()
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.edit_current_page(interaction)
+        edit = interaction.edit_original_response.await_args.kwargs
+        self.assertIn("[Mở tin nhắn 1](https://discord.com/channels/100/42/300)", edit["embed"].description)
+        self.assertNotIn("ký tự", edit["embed"].description)
+        self.assertIn("1.999 ký tự", edit["attachments"][0].description)
+        self.assertNotIn("https://discord.com/channels/", edit["attachments"][0].description)
+
+        self.guild.get_channel.return_value = self.make_channel(read_history=False)
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.edit_current_page(interaction)
+        self.assertIsNone(interaction.edit_original_response.await_args.kwargs["embed"].description)
+
+    async def test_text_fallback_clears_previous_attachment(self) -> None:
+        interaction = make_interaction(self.guild, self.member)
+        interaction.app_permissions = discord.Permissions.none()
+        await self.view.next_button.callback(interaction)
+        self.render.assert_not_called()
+        edit = interaction.edit_original_response.await_args.kwargs
+        self.assertEqual(edit["attachments"], [])
+        self.assertEqual(edit["embed"].title, PAGE_TITLES[1])
+
+        interaction = make_interaction(self.guild, self.member)
+        interaction.edit_original_response.side_effect = [
+            discord.Forbidden(SimpleNamespace(status=403, reason="test"), "test"),
+            object(),
+        ]
+        await self.view.next_button.callback(interaction)
+        failed, fallback = interaction.edit_original_response.await_args_list
+        self.assertEqual(len(failed.kwargs["attachments"]), 1)
+        self.assertEqual(fallback.kwargs["attachments"], [])
+        self.assertEqual(fallback.kwargs["embed"].title, PAGE_TITLES[2])
+
+        self.render.side_effect = OSError("font unavailable")
+        interaction = make_interaction(self.guild, self.member)
+        with self.assertLogs("cogs.wrapped_up._wrapped_2026_ui", level="WARNING"):
+            await self.view.next_button.callback(interaction)
+        edit = interaction.edit_original_response.await_args.kwargs
+        self.assertEqual(edit["attachments"], [])
+        self.assertEqual(edit["embed"].title, PAGE_TITLES[3])
+
     async def test_overlapping_click_does_not_skip_a_page(self) -> None:
         edit_started = asyncio.Event()
         edit_complete = asyncio.Event()
@@ -246,7 +320,7 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
             await edit_complete.wait()
 
         first = make_interaction(self.guild, self.member)
-        first.response.edit_message.side_effect = slow_edit
+        first.edit_original_response.side_effect = slow_edit
         pending = asyncio.create_task(self.view.next_button.callback(first))
         await edit_started.wait()
         concurrent = make_interaction(self.guild, self.member)
@@ -260,11 +334,11 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_edit_restores_page_and_explains_privately(self) -> None:
         interaction = make_interaction(self.guild, self.member)
-        interaction.response.edit_message.side_effect = discord.HTTPException(
+        interaction.edit_original_response.side_effect = discord.HTTPException(
             SimpleNamespace(status=500, reason="test"), "test"
         )
         await self.view.next_button.callback(interaction)
-        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        self.assertTrue(interaction.followup.send.await_args.kwargs["ephemeral"])
         self.assertEqual(self.view.page, 0)
         self.assertTrue(self.view.previous_button.disabled)
 

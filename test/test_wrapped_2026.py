@@ -57,9 +57,10 @@ def database(pointer, row, *, standalone=None, legacy=None):
 
 
 def interaction(user_id=MEMBER_ID, guild_id=GUILD_ID):
-    user = Mock(spec=discord.Member, id=user_id)
+    user = Mock(spec=discord.Member, id=user_id, display_name="Thành viên")
     return SimpleNamespace(
         guild=SimpleNamespace(id=guild_id), guild_id=guild_id, user=user,
+        app_permissions=discord.Permissions(attach_files=True),
         response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
         edit_original_response=AsyncMock(),
     )
@@ -118,6 +119,17 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
         self.bot.db = database(publication(), member_row())
         await setup(self.bot)
         self.cog = self.bot.get_cog("Wrapped2026")
+        self.enterContext(patch(
+            "cogs.wrapped_up._wrapped_2026_ui.render_wrapped_card",
+            return_value=b"\x89PNG\r\n\x1a\n",
+        ))
+
+        async def run_in_test_thread(operation, *args, **kwargs):
+            return operation(*args, **kwargs)
+
+        self.enterContext(patch(
+            "cogs.wrapped_up._wrapped_2026_ui.to_thread", side_effect=run_in_test_thread,
+        ))
 
     async def asyncTearDown(self):
         await self.bot.close()
@@ -136,6 +148,7 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
         self.bot.db[MEMBER_COLLECTION].find_one.assert_not_called()
         context.send.assert_awaited_once()
         self.assertNotIn("embed", context.send.await_args.kwargs)
+        self.assertNotIn("attachments", context.send.await_args.kwargs)
         launcher = context.send.await_args.kwargs["view"]
         self.assertIsInstance(launcher, WrappedLauncher)
         return launcher
@@ -153,7 +166,8 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
         await launcher.open_recap.callback(owner)
         owner.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
         private = owner.edit_original_response.await_args.kwargs
-        self.assertIn("**1** tin nhắn", private["embed"].description)
+        self.assertEqual(private["embed"].image.url, "attachment://wrapped-2026-1.png")
+        self.assertIn("1 tin nhắn", private["attachments"][0].description)
         view = private["view"]
         self.assertIs(view.message, owner.edit_original_response.return_value)
         self.assertTrue(launcher.open_recap.disabled)
@@ -176,7 +190,7 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
         await launcher.open_recap.callback(owner)
         owner.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
         private = owner.edit_original_response.await_args.kwargs
-        self.assertIn("Chưa ghi nhận", private["embed"].description)
+        self.assertIn("Chưa ghi nhận", private["attachments"][0].description)
         self.assertIsNone(private["view"])
 
     async def test_unload_while_reading_prevents_new_paginator(self):
@@ -197,3 +211,25 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
             released.set()
             await opening
         self.assertEqual(owner.edit_original_response.await_args.kwargs["content"], UNAVAILABLE)
+
+    async def test_unload_while_rendering_prevents_new_paginator(self):
+        launcher = await self.launcher()
+        owner = interaction()
+        started = asyncio.Event()
+        released = asyncio.Event()
+
+        async def paused_render(renderer, **kwargs):
+            started.set()
+            await released.wait()
+            return renderer(**kwargs)
+
+        with patch("cogs.wrapped_up._wrapped_2026_ui.to_thread", side_effect=paused_render):
+            opening = asyncio.create_task(launcher.open_recap.callback(owner))
+            await started.wait()
+            self.cog.cog_unload()
+            released.set()
+            await opening
+        owner.edit_original_response.assert_awaited_once()
+        private = owner.edit_original_response.await_args.kwargs
+        self.assertEqual(private["content"], UNAVAILABLE)
+        self.assertNotIn("attachments", private)

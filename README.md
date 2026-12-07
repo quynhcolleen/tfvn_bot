@@ -354,11 +354,14 @@ replies.
 
 ### Wrapped 2026
 
-`wrapped_2026` opens a private nine-page chat recap from a public button in the
-current server. With `COMMAND_PREFIX="!tfd "`, members type `!tfd wrapped_2026`.
-The bot reads the `wrapped_2026_members` collection in the MongoDB database
-configured by `DB_NAME`. That collection holds member recaps and each guild's
-active publication. The data lake supplies the aggregate rows.
+`wrapped_2026` opens a private chat recap with nine portrait PNG cards from a
+public button in the current server. With `COMMAND_PREFIX="!tfd "`, members type
+`!tfd wrapped_2026`. The bot renders the cards with bundled fonts. Grant the bot
+**Attach Files** in the command channel to show the cards. The recap displays as
+text if rendering fails or the permission is unavailable. The
+`wrapped_2026_members` collection in the MongoDB database configured by `DB_NAME`
+holds member recaps and each guild's active publication. The data lake supplies
+the aggregate rows.
 
 Schedule one lake job per guild at **00:00 UTC (07:00 Vietnam time)** on December
 1–31, 2026 and January 1, 2027. Set the requested cutoff to the previous Vietnam
@@ -461,10 +464,11 @@ publisher supplies a `run_id` only for scheduled batches.
 ```
 
 Open Wrapped as the test member and confirm with a second account that the
-pages are private. **Tin nhắn dài nhất** shows the dates and counts for these
-synthetic entries. Original message links appear for public, non-NSFW text
-channels where the member has View Channel and Read Message History. If you
-already imported the earlier test row, edit it to add the `longest_messages`
+cards are private. Use **Trước** and **Sau** to check that each new card replaces
+the previous one in the same message. **Tin nhắn dài nhất** shows the dates and
+counts for these synthetic entries. Original message links appear for public,
+non-NSFW text channels where the member has View Channel and Read Message
+History. If you already imported the earlier test row, add the `longest_messages`
 array above. A standalone row needs its own `data_through` and an omitted
 `run_id`. To test scheduled updates, use the publisher to advance the test
 guild from a synthetic preview to a synthetic final.

@@ -1,11 +1,15 @@
 import asyncio
+from asyncio import to_thread
 from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from datetime import date
+from io import BytesIO
 import logging
 from typing import Any
 
 import discord
+
+from cogs.wrapped_up._wrapped_2026_card import render_wrapped_card
 
 
 logger = logging.getLogger(__name__)
@@ -81,18 +85,36 @@ def _public_text_channel(
     return channel
 
 
-def _channels(
+def _visible_channels(
     rows: Sequence[Mapping[str, int]],
     guild: discord.Guild | None,
     member: discord.Member | discord.User,
-) -> str:
-    lines = []
+) -> list[tuple[str, int]]:
+    channels = []
     for entry in rows:
         channel = _public_text_channel(entry["channel_id"], guild, member)
         if channel is not None:
-            name = discord.utils.escape_mentions(discord.utils.escape_markdown(channel.name))
-            lines.append(f"**#{name}** · {_number(entry['count'])} tin nhắn")
+            channels.append((channel.name, entry["count"]))
+    return channels
+
+
+def _channels(channels: Sequence[tuple[str, int]]) -> str:
+    lines = []
+    for name, count in channels:
+        safe_name = discord.utils.escape_mentions(discord.utils.escape_markdown(name))
+        lines.append(f"**#{safe_name}** · {_number(count)} tin nhắn")
     return "\n".join(lines) or "Chưa có kênh phù hợp để hiển thị."
+
+
+def _jump_url(
+    entry: Mapping[str, Any],
+    guild: discord.Guild | None,
+    member: discord.Member | discord.User,
+) -> str | None:
+    channel = _public_text_channel(entry["channel_id"], guild, member, read_history=True)
+    if channel is not None:
+        return channel.get_partial_message(entry["message_id"]).jump_url
+    return None
 
 
 def _longest_messages(
@@ -105,10 +127,9 @@ def _longest_messages(
         count = _number(entry["character_count"])
         sent_date = _display_date(date.fromisoformat(entry["sent_date"]))
         line = f"**{count} ký tự** · {sent_date}"
-        channel = _public_text_channel(entry["channel_id"], guild, member, read_history=True)
-        if channel is not None:
-            message = channel.get_partial_message(entry["message_id"])
-            line += f" · [Mở tin nhắn]({message.jump_url})"
+        url = _jump_url(entry, guild, member)
+        if url:
+            line += f" · [Mở tin nhắn]({url})"
         lines.append(line)
     return "\n".join(lines) or "Chưa có dữ liệu độ dài tin nhắn trong kỳ thống kê."
 
@@ -164,6 +185,70 @@ class Wrapped2026View(discord.ui.View):
         )
         return embed
 
+    async def edit_current_page(
+        self, interaction: discord.Interaction,
+    ) -> discord.InteractionMessage | None:
+        """Replace the private card attachment, or display the text recap."""
+        guild, member = interaction.guild, interaction.user
+        embed = self.current_embed(guild, member)
+        png = None
+        if interaction.app_permissions.attach_files:
+            channels = (
+                _visible_channels(self.stats["top_channels"], guild, member)
+                if self.page == 7 and self.stats is not None else []
+            )
+            try:
+                png = await to_thread(
+                    render_wrapped_card,
+                    page=self.page,
+                    title=PAGE_TITLES[self.page],
+                    stats=self.stats,
+                    data_through=self.data_through,
+                    is_final=self.is_final,
+                    display_name=member.display_name,
+                    channels=channels,
+                )
+            except Exception:
+                logger.exception("Could not render Wrapped page %s", self.page + 1)
+
+        if self.is_finished():
+            return None
+        view = self if self.has_pages else None
+        if png:
+            filename = f"wrapped-2026-{self.page + 1}.png"
+            description = self._card_links(guild, member)
+            card = discord.Embed(description=description, color=embed.color)
+            card.set_image(url=f"attachment://{filename}")
+            alt = discord.utils.remove_markdown(embed.description or "", ignore_links=False)
+            alt = "\n".join(line.rstrip(" ·") for line in alt.splitlines())
+            alt = f"{embed.title}\n{alt}\n{embed.footer.text}"[:1024]
+            with BytesIO(png) as image:
+                file = discord.File(image, filename=filename, description=alt)
+                try:
+                    return await interaction.edit_original_response(
+                        embed=card, attachments=[file], view=view, allowed_mentions=NO_MENTIONS,
+                    )
+                except discord.Forbidden:
+                    logger.debug("Could not attach Wrapped page %s; using text", self.page + 1)
+                finally:
+                    file.close()
+
+        return await interaction.edit_original_response(
+            embed=embed, attachments=[], view=view, allowed_mentions=NO_MENTIONS,
+        )
+
+    def _card_links(
+        self, guild: discord.Guild | None, member: discord.Member | discord.User,
+    ) -> str | None:
+        if self.page != len(PAGE_TITLES) - 1 or self.stats is None:
+            return None
+        links = []
+        for rank, entry in enumerate(self.stats.get("longest_messages", ()), start=1):
+            url = _jump_url(entry, guild, member)
+            if url:
+                links.append(f"[Mở tin nhắn {rank}]({url})")
+        return " · ".join(links) or None
+
     def _page_description(
         self, guild: discord.Guild | None, member: discord.Member | discord.User
     ) -> str:
@@ -195,7 +280,7 @@ class Wrapped2026View(discord.ui.View):
                 count = _number(stats["peak_count"])
                 return f"Ngày **{peak_date}**, bạn đã gửi **{count} tin nhắn**."
             case 7:
-                return _channels(stats["top_channels"], guild, member)
+                return _channels(_visible_channels(stats["top_channels"], guild, member))
             case _:
                 return _longest_messages(stats.get("longest_messages", ()), guild, member)
 
@@ -252,14 +337,16 @@ class Wrapped2026View(discord.ui.View):
             if next_page == previous:
                 await interaction.response.defer()
                 return
-            self.page = next_page
-            self._set_buttons()
             try:
-                await interaction.response.edit_message(
-                    embed=self.current_embed(interaction.guild, interaction.user),
-                    view=self,
-                    allowed_mentions=NO_MENTIONS,
-                )
+                await interaction.response.defer()
+                self.page = next_page
+                self._set_buttons()
+                message = await self.edit_current_page(interaction)
+                if message is not None:
+                    self.message = message
+                else:
+                    self.page = previous
+                    self._set_buttons()
             except discord.HTTPException:
                 self.page = previous
                 self._set_buttons()
