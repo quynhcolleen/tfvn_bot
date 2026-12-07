@@ -357,6 +357,32 @@ persistent Crocodile Dentist lives in `cogs.minigames.crocodile_dentist.crocodil
 
 ---
 
+## Wrapped 2026
+
+| Command | Access | Description |
+| --- | --- | --- |
+| `wrapped_2026` | Everyone (guild) | Opens a private 2026 chat recap for the requesting member in the current server |
+
+Use the configured prefix, for example `!tfd wrapped_2026`. Click **Xem Wrapped
+2026**, then use **Trước** and **Sau** to browse the nine pages. They include
+message totals, first and most recent active dates, longest streak, monthly and
+weekday charts, busiest hour, busiest date, up to three eligible channels, and
+up to three longest sent messages by character count. **Tin nhắn dài nhất**
+shows the counts and dates in Vietnam time. A link to the original appears when
+its public, non-NSFW text channel is visible to the member and they can read its
+message history.
+The neutral launcher appears in the channel. Only the requester can open and
+see the recap. Controls expire after three minutes of inactivity. Run the
+command again to open the latest publication.
+
+December previews are updated at 07:00 Vietnam time using data through the
+previous day. The final includes December 31 and stays available after
+publication. The report shows its cutoff even if the next refresh is delayed.
+
+**Module:** `cogs.wrapped_up.wrapped_2026`
+
+---
+
 ## Fun meters & cards
 
 Most meters accept an optional `@member` (default: author). Scores are deterministic/daily-style fun output with staged loading where implemented.
@@ -856,7 +882,7 @@ custom_role, update_custom_role, custom_room
 jobremind, jobremind add
 bedtime, bedtime add, bedtime remove, bedtime list
 giveaway, giveaway settings, giveaway list, giveaway entries, giveaway end, giveaway reroll
-vote, highlight, quote, hash_verify, softotp, softotp get, softotp verify, big_speaker, random_member, lunch, save_image
+vote, highlight, quote, hash_verify, softotp, softotp get, softotp verify, big_speaker, random_member, lunch, save_image, wrapped_2026
 kick, ban, unban, softban, unsoftban, mute, unmute, timeout, untimeout, warn, check_warn, scam_check
 nickchange, roleroll, roleunroll, rolecopy
 purge, purge_user, clean_before

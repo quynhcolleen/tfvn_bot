@@ -1,0 +1,280 @@
+import asyncio
+from datetime import date
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+
+from cogs.wrapped_up._wrapped_2026_ui import PAGE_TITLES, Wrapped2026View
+
+
+GUILD_ID = 100
+MEMBER_ID = 200
+CHANNEL_ID = 42
+STATS = {
+    "member_id": MEMBER_ID,
+    "message_count": 1235,
+    "active_days": 29,
+    "first_active_date": "2026-01-02",
+    "last_active_date": "2026-12-06",
+    "longest_streak_days": 7,
+    "monthly_counts": [450, 450, 50, 0, 0, 0, 0, 0, 0, 0, 0, 285],
+    "weekday_counts": [250, 250, 200, 150, 150, 100, 135],
+    "busiest_hour": 23,
+    "peak_date": "2026-02-20",
+    "peak_count": 125,
+    "top_channels": [{"channel_id": CHANNEL_ID, "count": 900}],
+    "longest_messages": [
+        {
+            "channel_id": CHANNEL_ID, "message_id": 300,
+            "character_count": 1999, "sent_date": "2026-12-04",
+        },
+        {
+            "channel_id": CHANNEL_ID, "message_id": 301,
+            "character_count": 1550, "sent_date": "2026-12-05",
+        },
+        {
+            "channel_id": CHANNEL_ID, "message_id": 302,
+            "character_count": 1220, "sent_date": "2026-12-06",
+        },
+    ],
+}
+
+
+def make_interaction(guild: MagicMock, member: MagicMock) -> SimpleNamespace:
+    return SimpleNamespace(
+        guild=guild,
+        guild_id=guild.id,
+        user=member,
+        response=SimpleNamespace(
+            defer=AsyncMock(),
+            edit_message=AsyncMock(),
+            send_message=AsyncMock(),
+            is_done=lambda: False,
+        ),
+        followup=SimpleNamespace(send=AsyncMock()),
+    )
+
+
+class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.guild = MagicMock(spec=discord.Guild, id=GUILD_ID)
+        self.member = MagicMock(spec=discord.Member, id=MEMBER_ID)
+        self.view = self.make_view()
+
+    def make_view(self, **overrides: object) -> Wrapped2026View:
+        settings = {
+            "guild_id": GUILD_ID,
+            "member_id": MEMBER_ID,
+            "data_through": date(2026, 12, 6),
+            "is_final": False,
+            "member": STATS,
+        }
+        view = Wrapped2026View(**(settings | overrides))
+        self.addCleanup(view.stop)
+        return view
+
+    def make_channel(
+        self, *, public: bool = True, visible: bool = True, read_history: bool = True,
+    ) -> MagicMock:
+        channel = MagicMock(spec=discord.TextChannel, name="wrapped-channel")
+        channel.id = CHANNEL_ID
+        channel.guild = self.guild
+        channel.name = "tro-chuyen"
+        channel.type = discord.ChannelType.text
+        channel.category = None
+        channel.is_nsfw.return_value = False
+        channel.permissions_for.side_effect = lambda subject: discord.Permissions(
+            view_channel=public if subject is self.guild.default_role else visible,
+            read_message_history=read_history,
+        )
+        channel.get_partial_message.side_effect = lambda message_id: SimpleNamespace(
+            jump_url=f"https://discord.com/channels/{channel.guild.id}/{channel.id}/{message_id}"
+        )
+        return channel
+
+    def assert_private_notice(self, interaction: SimpleNamespace) -> None:
+        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        interaction.response.edit_message.assert_not_awaited()
+
+    async def test_all_screens_present_the_assigned_stats(self) -> None:
+        self.guild.get_channel.return_value = self.make_channel()
+        expected_details = (
+            ("**1.235** tin nhắn", "**29** ngày"),
+            ("02/01/2026", "06/12/2026"),
+            ("7 ngày liên tiếp",),
+            ("**Tháng 01 ·", "\nTháng 02 ·", "Tháng 12 (chưa hết tháng)"),
+            ("**Thứ hai ·", "\nThứ ba ·", "Chủ nhật ·"),
+            ("23:00–00:00", "giờ Việt Nam"),
+            ("20/02/2026", "125 tin nhắn"),
+            ("#tro-chuyen", "900 tin nhắn"),
+            ("1.999 ký tự", "04/12/2026", "1.550 ký tự", "1.220 ký tự"),
+        )
+        for index, details in enumerate(expected_details):
+            embed = self.view.current_embed(self.guild, self.member)
+            self.assertEqual(embed.title, PAGE_TITLES[index])
+            self.assertIn(
+                f"Bản xem trước · Đến hết 06/12/2026 · {index + 1}/9", embed.footer.text
+            )
+            for detail in details:
+                self.assertIn(detail, embed.description)
+            if index < len(PAGE_TITLES) - 1:
+                await self.view.next_button.callback(make_interaction(self.guild, self.member))
+
+    async def test_navigation_stays_in_bounds_and_edits_same_message(self) -> None:
+        self.assertTrue(self.view.previous_button.disabled)
+        self.assertFalse(self.view.next_button.disabled)
+        self.assertEqual(self.view.timeout, 180)
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.previous_button.callback(interaction)
+        interaction.response.defer.assert_awaited_once_with()
+        interaction.response.edit_message.assert_not_awaited()
+
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.next_button.callback(interaction)
+        edit = interaction.response.edit_message.await_args.kwargs
+        self.assertIs(edit["view"], self.view)
+        self.assertEqual(edit["embed"].title, PAGE_TITLES[1])
+        self.assertFalse(self.view.previous_button.disabled)
+
+        for _ in range(7):
+            await self.view.next_button.callback(make_interaction(self.guild, self.member))
+        self.assertEqual(self.view.page, 8)
+        self.assertTrue(self.view.next_button.disabled)
+        await self.view.next_button.callback(make_interaction(self.guild, self.member))
+        self.assertEqual(self.view.page, 8)
+
+        await self.view.previous_button.callback(make_interaction(self.guild, self.member))
+        self.assertEqual(self.view.page, 7)
+        self.assertFalse(self.view.next_button.disabled)
+
+    async def test_empty_report_has_one_page_and_no_buttons(self) -> None:
+        view = self.make_view(member=None, data_through=date(2026, 12, 31), is_final=True)
+        self.assertFalse(view.has_pages)
+        self.assertEqual(view.children, [])
+        embed = view.current_embed(self.guild, self.member)
+        self.assertIn("Chưa ghi nhận tin nhắn", embed.description)
+        self.assertIn("Bản tổng kết · Đến hết 31/12/2026 · 1/1", embed.footer.text)
+
+    async def test_month_outside_cutoff_differs_from_a_zero_month(self) -> None:
+        preview = self.make_view(data_through=date(2026, 11, 30))
+        preview.page = 3
+        chart = preview.current_embed(self.guild, self.member).description
+        self.assertIn("Tháng 11 · 0", chart)
+        self.assertIn("Tháng 12 · Ngoài kỳ thống kê", chart)
+
+        final = self.make_view(data_through=date(2026, 12, 31), is_final=True)
+        final.page = 3
+        chart = final.current_embed(self.guild, self.member).description
+        self.assertNotIn("chưa hết tháng", chart)
+        self.assertNotIn("Ngoài kỳ thống kê", chart)
+
+    async def test_guards_reject_other_members_and_guilds_privately(self) -> None:
+        own_interaction = make_interaction(self.guild, self.member)
+        self.assertTrue(await self.view.interaction_check(own_interaction))
+        stranger = MagicMock(spec=discord.Member, id=MEMBER_ID + 1)
+        other_guild = MagicMock(spec=discord.Guild, id=GUILD_ID + 1)
+        for guild, member in [(self.guild, stranger), (other_guild, self.member)]:
+            interaction = make_interaction(guild, member)
+            self.assertFalse(await self.view.interaction_check(interaction))
+            self.assert_private_notice(interaction)
+        self.assertEqual(self.view.page, 0)
+
+    async def test_render_checks_current_channel_permissions_and_nsfw(self) -> None:
+        self.view.page = 7
+        public = self.make_channel()
+        nsfw = self.make_channel()
+        nsfw.is_nsfw.return_value = True
+        nsfw_category = self.make_channel()
+        nsfw_category.category = SimpleNamespace(is_nsfw=lambda: True)
+
+        self.guild.get_channel.return_value = public
+        self.assertIn("#tro-chuyen", self.view.current_embed(self.guild, self.member).description)
+        unavailable_channels = (
+            None,
+            self.make_channel(public=False),
+            self.make_channel(visible=False),
+            nsfw,
+            nsfw_category,
+        )
+        for channel in unavailable_channels:
+            self.guild.get_channel.return_value = channel
+            self.assertIn(
+                "Chưa có kênh phù hợp",
+                self.view.current_embed(self.guild, self.member).description,
+            )
+        self.guild.get_channel.assert_called_with(CHANNEL_ID)
+
+    async def test_longest_messages_only_link_to_readable_public_channels(self) -> None:
+        self.view.page = 8
+        public = self.make_channel()
+        self.guild.get_channel.return_value = public
+        description = self.view.current_embed(self.guild, self.member).description
+        for entry in STATS["longest_messages"]:
+            jump_url = f"https://discord.com/channels/{GUILD_ID}/{CHANNEL_ID}/{entry['message_id']}"
+            self.assertIn(f"[Mở tin nhắn]({jump_url})", description)
+
+        nsfw = self.make_channel()
+        nsfw.is_nsfw.return_value = True
+        other_guild = self.make_channel()
+        other_guild.guild = SimpleNamespace(id=GUILD_ID + 1)
+        for channel in (
+            None, self.make_channel(public=False), self.make_channel(visible=False),
+            self.make_channel(read_history=False), nsfw, other_guild,
+        ):
+            self.guild.get_channel.return_value = channel
+            description = self.view.current_embed(self.guild, self.member).description
+            self.assertIn("1.999 ký tự", description)
+            self.assertIn("04/12/2026", description)
+            self.assertNotIn("https://discord.com/channels/", description)
+
+    async def test_longest_messages_without_recorded_lengths_show_empty_state(self) -> None:
+        previous_stats = {key: value for key, value in STATS.items() if key != "longest_messages"}
+        for stats in (previous_stats, STATS | {"longest_messages": []}):
+            view = self.make_view(member=stats)
+            view.page = 8
+            embed = view.current_embed(self.guild, self.member)
+            self.assertIn("Chưa có dữ liệu độ dài tin nhắn", embed.description)
+
+    async def test_overlapping_click_does_not_skip_a_page(self) -> None:
+        edit_started = asyncio.Event()
+        edit_complete = asyncio.Event()
+
+        async def slow_edit(**kwargs: object) -> None:
+            edit_started.set()
+            await edit_complete.wait()
+
+        first = make_interaction(self.guild, self.member)
+        first.response.edit_message.side_effect = slow_edit
+        pending = asyncio.create_task(self.view.next_button.callback(first))
+        await edit_started.wait()
+        concurrent = make_interaction(self.guild, self.member)
+        try:
+            await self.view.next_button.callback(concurrent)
+            self.assert_private_notice(concurrent)
+            self.assertEqual(self.view.page, 1)
+        finally:
+            edit_complete.set()
+            await pending
+
+    async def test_failed_edit_restores_page_and_explains_privately(self) -> None:
+        interaction = make_interaction(self.guild, self.member)
+        interaction.response.edit_message.side_effect = discord.HTTPException(
+            SimpleNamespace(status=500, reason="test"), "test"
+        )
+        await self.view.next_button.callback(interaction)
+        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        self.assertEqual(self.view.page, 0)
+        self.assertTrue(self.view.previous_button.disabled)
+
+    async def test_timeout_disables_buttons_and_blocks_further_edits(self) -> None:
+        self.view.message = SimpleNamespace(edit=AsyncMock())
+        await self.view.on_timeout()
+
+        self.assertTrue(self.view.is_finished())
+        self.assertTrue(all(button.disabled for button in self.view.children))
+        self.view.message.edit.assert_awaited_once_with(view=self.view)
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.next_button.callback(interaction)
+        self.assert_private_notice(interaction)

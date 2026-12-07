@@ -352,6 +352,123 @@ replies.
 
 ## Community systems
 
+### Wrapped 2026
+
+`wrapped_2026` opens a private nine-page chat recap from a public button in the
+current server. With `COMMAND_PREFIX="!tfd "`, members type `!tfd wrapped_2026`.
+The bot reads the `wrapped_2026_members` collection in the MongoDB database
+configured by `DB_NAME`. That collection holds member recaps and each guild's
+active publication. The data lake supplies the aggregate rows.
+
+Schedule one lake job per guild at **00:00 UTC (07:00 Vietnam time)** on December
+1–31, 2026 and January 1, 2027. Set the requested cutoff to the previous Vietnam
+calendar date. Wait for the lake's complete-coverage watermark before building.
+Retry failed or late jobs with the intended cutoff. The bot keeps serving
+the last successful snapshot during delays and marks the December 31 cutoff as
+final. No further scheduled runs are needed after the final publish.
+
+In the lake, stream UTF-8 NDJSON with one Discord message per line. The builder
+uses `guild_id`, `id`, `channel_id`, `timestamp` with UTC offset, `type`,
+`author.id`, `author.bot` when present, and optional `webhook_id` and `flags`.
+For the longest-message page, the builder uses `content_length` when present.
+Supply it as a nonnegative integer counting Unicode code points. When that
+field is absent, the builder counts the Discord message's `content` string if
+available. The ranking includes messages with a positive known length. Keep
+raw message text in the lake and move only the aggregate batch to MongoDB.
+Use `--assume-guild-for-missing` only when the upstream export is already
+scoped to the requested guild.
+Pass `--eligible-channel-id` once per admin-approved public, non-NSFW text
+channel. With no approved IDs, the recap has no channel rankings.
+
+For example, a December 8 run with verified coverage through December 7 can use
+the following commands from the repository root. The first command runs where
+the archive is accessible. Move only the resulting aggregate batch to the
+publisher if they run on separate hosts.
+
+```bash
+python -m scripts.build_wrapped_2026 messages.ndjson \
+  --guild-id 123456789012345678 --data-through 2026-12-07 \
+  --coverage-start 2026-01-01 --coverage-through 2026-12-07 \
+  --eligible-channel-id 234567890123456789 > wrapped-batch.json &&
+python -m scripts.publish_wrapped_2026 wrapped-batch.json --apply
+```
+
+The batch has `guild_id`, inclusive `data_through`, and `members`. Each member
+row has `member_id`, `message_count`, `active_days`, `first_active_date`,
+`last_active_date`, `longest_streak_days`, `monthly_counts` (12, January first),
+`weekday_counts` (7, Monday first), `busiest_hour` (0–23), `peak_date`,
+`peak_count`, and `top_channels` (up to three `{channel_id, count}` entries).
+The optional `longest_messages` array holds up to three entries with
+`message_id`, `channel_id`, `character_count`, and `sent_date` in Vietnam time.
+Sort by descending `character_count`, with the smaller `message_id` first on
+ties. A missing or empty array displays an empty **Tin nhắn dài nhất** page.
+Use integer Discord IDs and `YYYY-MM-DD` dates. Omit members with zero qualifying
+messages. The publisher validates the batch before writing any rows.
+
+Without `--apply`, the publisher only validates. With `--apply`, it uses the
+configured `DB_*` connection and advances the guild publication only after all
+member rows are staged. Same-cutoff and older retries leave the active snapshot
+in place. Monitor the job exit status and reported cutoff. Avoid pruning rows
+referenced by the active pointer or a reader that started before a publish.
+
+For a development-server check, load `cogs.wrapped_up.wrapped_2026` with
+`cogs.help`. For a guild without a published snapshot, paste this single sample
+document into `wrapped_2026_members` in the test database. Replace both ID
+placeholders with the corresponding Discord IDs inside the `$numberLong` strings.
+Use an importer that decodes MongoDB Extended JSON and verify that both stored
+IDs have BSON type `Int64` (`Long`). If entering the fields in a database editor,
+select `Int64` for each ID and enter only its digits.
+The sample's `data_through` supplies the preview cutoff, and the automatic
+publisher supplies a `run_id` only for scheduled batches.
+
+```json
+{
+  "guild_id": { "$numberLong": "SERVER_ID" },
+  "member_id": { "$numberLong": "USER_ID" },
+  "data_through": "2026-12-07",
+  "message_count": 780,
+  "active_days": 123,
+  "first_active_date": "2026-01-05",
+  "last_active_date": "2026-12-07",
+  "longest_streak_days": 12,
+  "monthly_counts": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+  "weekday_counts": [90, 100, 110, 120, 130, 140, 90],
+  "busiest_hour": 21,
+  "peak_date": "2026-12-05",
+  "peak_count": 38,
+  "top_channels": [],
+  "longest_messages": [
+    {
+      "message_id": { "$numberLong": "1567051200000000001" },
+      "channel_id": { "$numberLong": "123456789012345678" },
+      "character_count": 2000,
+      "sent_date": "2026-12-05"
+    },
+    {
+      "message_id": { "$numberLong": "1556179564032000002" },
+      "channel_id": { "$numberLong": "123456789012345678" },
+      "character_count": 1760,
+      "sent_date": "2026-11-05"
+    },
+    {
+      "message_id": { "$numberLong": "1544944300032000003" },
+      "channel_id": { "$numberLong": "123456789012345678" },
+      "character_count": 1420,
+      "sent_date": "2026-10-05"
+    }
+  ]
+}
+```
+
+Open Wrapped as the test member and confirm with a second account that the
+pages are private. **Tin nhắn dài nhất** shows the dates and counts for these
+synthetic entries. Original message links appear for public, non-NSFW text
+channels where the member has View Channel and Read Message History. If you
+already imported the earlier test row, edit it to add the `longest_messages`
+array above. A standalone row needs its own `data_through` and an omitted
+`run_id`. To test scheduled updates, use the publisher to advance the test
+guild from a synthetic preview to a synthetic final.
+
 ### Bedtime reminders
 
 Administrators can assign one recurring bedtime to each member in a guild.

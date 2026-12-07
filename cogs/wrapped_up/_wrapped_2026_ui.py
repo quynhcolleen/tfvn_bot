@@ -1,0 +1,278 @@
+import asyncio
+from calendar import monthrange
+from collections.abc import Mapping, Sequence
+from datetime import date
+import logging
+from typing import Any
+
+import discord
+
+
+logger = logging.getLogger(__name__)
+
+VIEW_TIMEOUT_SECONDS = 180
+NO_MENTIONS = discord.AllowedMentions.none()
+PAGE_TITLES = (
+    "Tổng quan",
+    "Những ngày đầu và cuối",
+    "Chuỗi hoạt động",
+    "Một năm qua từng tháng",
+    "Nhịp chat trong tuần",
+    "Giờ vàng",
+    "Ngày sôi nổi nhất",
+    "Kênh quen thuộc",
+    "Tin nhắn dài nhất",
+)
+PAGE_COLORS = (
+    0xDD4462, 0xC44F80, 0xAA58A1, 0x8158BB,
+    0x5D65C2, 0x3376A8, 0x008483, 0x288758, 0xA56C1A,
+)
+WEEKDAY_LABELS = (
+    "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật",
+)
+
+
+def _number(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
+
+def _display_date(value: date) -> str:
+    return value.strftime("%d/%m/%Y")
+
+
+def _chart(labels: Sequence[str], counts: Sequence[int | None]) -> str:
+    recorded = [count for count in counts if count is not None]
+    largest = max(recorded)
+    busiest = counts.index(largest)
+    lines = []
+    for index, (label, count) in enumerate(zip(labels, counts, strict=True)):
+        if count is None:
+            lines.append(f"{label} · Ngoài kỳ thống kê")
+            continue
+        bar_length = (count * 8 + largest - 1) // largest if count else 0
+        bar = f"{'▰' * bar_length} " if bar_length else ""
+        line = f"{label} · {bar}{_number(count)}"
+        lines.append(f"**{line}**" if index == busiest else line)
+    return "\n".join(lines)
+
+
+def _public_text_channel(
+    channel_id: int,
+    guild: discord.Guild | None,
+    member: discord.Member | discord.User,
+    *,
+    read_history: bool = False,
+) -> discord.TextChannel | None:
+    if guild is None or not isinstance(member, discord.Member):
+        return None
+    channel = guild.get_channel(channel_id)
+    if (
+        not isinstance(channel, discord.TextChannel)
+        or channel.guild.id != guild.id
+        or channel.type != discord.ChannelType.text
+        or channel.is_nsfw()
+        or (channel.category is not None and channel.category.is_nsfw())
+        or not channel.permissions_for(guild.default_role).view_channel
+    ):
+        return None
+    permissions = channel.permissions_for(member)
+    if not permissions.view_channel or (read_history and not permissions.read_message_history):
+        return None
+    return channel
+
+
+def _channels(
+    rows: Sequence[Mapping[str, int]],
+    guild: discord.Guild | None,
+    member: discord.Member | discord.User,
+) -> str:
+    lines = []
+    for entry in rows:
+        channel = _public_text_channel(entry["channel_id"], guild, member)
+        if channel is not None:
+            name = discord.utils.escape_mentions(discord.utils.escape_markdown(channel.name))
+            lines.append(f"**#{name}** · {_number(entry['count'])} tin nhắn")
+    return "\n".join(lines) or "Chưa có kênh phù hợp để hiển thị."
+
+
+def _longest_messages(
+    rows: Sequence[Mapping[str, Any]],
+    guild: discord.Guild | None,
+    member: discord.Member | discord.User,
+) -> str:
+    lines = []
+    for entry in rows:
+        count = _number(entry["character_count"])
+        sent_date = _display_date(date.fromisoformat(entry["sent_date"]))
+        line = f"**{count} ký tự** · {sent_date}"
+        channel = _public_text_channel(entry["channel_id"], guild, member, read_history=True)
+        if channel is not None:
+            message = channel.get_partial_message(entry["message_id"])
+            line += f" · [Mở tin nhắn]({message.jump_url})"
+        lines.append(line)
+    return "\n".join(lines) or "Chưa có dữ liệu độ dài tin nhắn trong kỳ thống kê."
+
+
+class Wrapped2026View(discord.ui.View):
+    """Page through one member's published recap in a private Discord response."""
+
+    def __init__(
+        self,
+        *,
+        guild_id: int,
+        member_id: int,
+        data_through: date,
+        is_final: bool,
+        member: Mapping[str, Any] | None,
+    ) -> None:
+        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
+        self.guild_id = guild_id
+        self.member_id = member_id
+        self.data_through = data_through
+        self.is_final = is_final
+        self.stats = member
+        self.page = 0
+        self.message: discord.Message | None = None
+        self._edit_lock = asyncio.Lock()
+        if self.has_pages:
+            self._set_buttons()
+        else:
+            self.clear_items()
+
+    @property
+    def has_pages(self) -> bool:
+        return self.stats is not None
+
+    def _set_buttons(self) -> None:
+        self.previous_button.disabled = self.page == 0
+        self.next_button.disabled = self.page == len(PAGE_TITLES) - 1
+
+    def current_embed(
+        self, guild: discord.Guild | None, member: discord.Member | discord.User
+    ) -> discord.Embed:
+        description = self._page_description(guild, member)
+        embed = discord.Embed(
+            title=PAGE_TITLES[self.page],
+            description=description,
+            color=PAGE_COLORS[self.page],
+        )
+        status = "Bản tổng kết" if self.is_final else "Bản xem trước"
+        page_count = len(PAGE_TITLES) if self.has_pages else 1
+        cutoff = _display_date(self.data_through)
+        embed.set_footer(
+            text=f"Wrapped 2026 · {status} · Đến hết {cutoff} · {self.page + 1}/{page_count}"
+        )
+        return embed
+
+    def _page_description(
+        self, guild: discord.Guild | None, member: discord.Member | discord.User
+    ) -> str:
+        stats = self.stats
+        if stats is None:
+            return "Chưa ghi nhận tin nhắn nào của bạn trong kỳ thống kê."
+        match self.page:
+            case 0:
+                messages = _number(stats["message_count"])
+                active_days = _number(stats["active_days"])
+                return f"**{messages}** tin nhắn đã gửi\n**{active_days}** ngày hoạt động"
+            case 1:
+                first = _display_date(date.fromisoformat(stats["first_active_date"]))
+                last = _display_date(date.fromisoformat(stats["last_active_date"]))
+                return f"Ngày hoạt động đầu tiên · **{first}**\nGần nhất · **{last}**"
+            case 2:
+                streak = _number(stats["longest_streak_days"])
+                return f"Bạn đã gửi tin nhắn trong **{streak} ngày liên tiếp**."
+            case 3:
+                return self._monthly_chart(stats["monthly_counts"])
+            case 4:
+                return _chart(WEEKDAY_LABELS, stats["weekday_counts"])
+            case 5:
+                start = stats["busiest_hour"]
+                end = (start + 1) % 24
+                return f"Bạn chat nhiều nhất lúc **{start:02d}:00–{end:02d}:00** (giờ Việt Nam)."
+            case 6:
+                peak_date = _display_date(date.fromisoformat(stats["peak_date"]))
+                count = _number(stats["peak_count"])
+                return f"Ngày **{peak_date}**, bạn đã gửi **{count} tin nhắn**."
+            case 7:
+                return _channels(stats["top_channels"], guild, member)
+            case _:
+                return _longest_messages(stats.get("longest_messages", ()), guild, member)
+
+    def _monthly_chart(self, counts: Sequence[int]) -> str:
+        cut_month = self.data_through.month
+        labels = [f"Tháng {month:02d}" for month in range(1, 13)]
+        if self.data_through.day < monthrange(self.data_through.year, cut_month)[1]:
+            labels[cut_month - 1] += " (chưa hết tháng)"
+        included_counts = [
+            count if index < cut_month else None for index, count in enumerate(counts)
+        ]
+        return _chart(labels, included_counts)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.guild_id == self.guild_id and interaction.user.id == self.member_id:
+            return True
+        await self._notice(interaction, "Chỉ người mở Wrapped mới có thể chuyển trang.")
+        return False
+
+    @staticmethod
+    async def _notice(interaction: discord.Interaction, text: str) -> None:
+        try:
+            send = (
+                interaction.followup.send
+                if interaction.response.is_done()
+                else interaction.response.send_message
+            )
+            await send(text, ephemeral=True, allowed_mentions=NO_MENTIONS)
+        except discord.HTTPException:
+            logger.debug("Could not send Wrapped interaction notice", exc_info=True)
+
+    @discord.ui.button(label="Trước", emoji="⬅️", style=discord.ButtonStyle.secondary)
+    async def previous_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._move(interaction, -1)
+
+    @discord.ui.button(label="Sau", emoji="➡️", style=discord.ButtonStyle.secondary)
+    async def next_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._move(interaction, 1)
+
+    async def _move(self, interaction: discord.Interaction, step: int) -> None:
+        if self._edit_lock.locked():
+            await self._notice(interaction, "Đang chuyển trang. Hãy thử lại sau giây lát.")
+            return
+        async with self._edit_lock:
+            if self.is_finished():
+                await self._notice(interaction, "Wrapped đã hết hạn. Hãy mở lại bằng lệnh.")
+                return
+            previous = self.page
+            next_page = max(0, min(previous + step, len(PAGE_TITLES) - 1))
+            if next_page == previous:
+                await interaction.response.defer()
+                return
+            self.page = next_page
+            self._set_buttons()
+            try:
+                await interaction.response.edit_message(
+                    embed=self.current_embed(interaction.guild, interaction.user),
+                    view=self,
+                    allowed_mentions=NO_MENTIONS,
+                )
+            except discord.HTTPException:
+                self.page = previous
+                self._set_buttons()
+                logger.debug("Could not edit Wrapped recap page", exc_info=True)
+                await self._notice(interaction, "Chưa thể chuyển trang. Hãy thử lại.")
+
+    async def on_timeout(self) -> None:
+        self.stop()
+        async with self._edit_lock:
+            for child in self.children:
+                child.disabled = True
+            if self.message is not None:
+                try:
+                    await self.message.edit(view=self)
+                except discord.HTTPException:
+                    logger.debug("Could not disable Wrapped recap buttons", exc_info=True)
