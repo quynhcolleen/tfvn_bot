@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import logging
 import random
+from unicodedata import normalize
 
 import discord  # pyright: ignore[reportMissingImports]
 from discord.ext import commands  # pyright: ignore[reportMissingImports]
@@ -71,8 +72,10 @@ class WordConnectCommandCog(commands.Cog):
 
         if record:
             return {
-                "current_word": record.get("current_word", ""),
-                "used_words": record.get("used_words", []),
+                "current_word": self._normalize_old_tone(record.get("current_word", "")),
+                "used_words": [
+                    self._normalize_old_tone(word) for word in record.get("used_words", [])
+                ],
                 "last_player_id": record.get("last_player_id"),
                 "last_valid_message_id": record.get("last_valid_message_id"),
             }
@@ -231,10 +234,8 @@ class WordConnectCommandCog(commands.Cog):
         return results
 
     def _normalize_old_tone(self, s: str) -> str:
-        """
-        Convert legacy tone placement → modern standard
-        (mainly oa/oe/ua/ia/ya/ưa groups)
-        """
+        """Match Vietnamese accent encodings and tone placement to the dictionary."""
+        s = normalize("NFC", s)
         replacements = {
             # oa group
             'oà': 'òa', 'oá': 'óa', 'oả': 'ỏa', 'oã': 'õa', 'oạ': 'ọa',
@@ -247,26 +248,24 @@ class WordConnectCommandCog(commands.Cog):
             'uà': 'ùa', 'uá': 'úa', 'uả': 'ủa', 'uã': 'ũa', 'uạ': 'ụa',
 
             # ưa group
-            'ưà': 'ừa', 'ưá': 'ứa', 'ưả': 'ửa', 'ưã': 'ữa', 'ưạ': 'ựa',
+            'ưà': 'ừa', 'ưá': 'ứa', 'ưả': 'ửa', 'ưã': 'ữa', 'ưạ': 'ựa',
 
             # ia / ya group
-            'ià': 'ìa', 'iá': 'ía', 'iả': 'ỉa', 'iã': 'ĩa', 'ịa': 'ịa',
+            'ià': 'ìa', 'iá': 'ía', 'iả': 'ỉa', 'iã': 'ĩa', 'iạ': 'ịa',
             'yà': 'ỳa', 'yá': 'ýa', 'yả': 'ỷa', 'yã': 'ỹa', 'yạ': 'ỵa',
 
-            # uy group (very common in your data)
-            'uỳ': 'ủy', 'uý': 'úy', 'uỷ': 'ủy', 'uỹ': 'ũy', 'ụy': 'ụy',
+            # uy group
+            'uỳ': 'ủy', 'uý': 'úy', 'uỷ': 'ủy', 'uỹ': 'ũy', 'uỵ': 'ụy',
 
-            # uô / ô group (less frequent misplacement)
-            'uồ': 'uồ', 'uố': 'uố', 'uổ': 'uổ', 'uỗ': 'uỗ', 'uộ': 'uộ',
+            # ơi and ươi groups
+            'ơì': 'ời', 'ươí': 'ưới',
         }
 
         for old, new in replacements.items():
             s = s.replace(old, new)
 
-        # Optional: fix some very common mistakes seen in old texts
-        s = s.replace('quì', 'quỳ').replace('quỵ', 'quỵ')   # quỳ is usually kept
-
-        return s.strip()
+        # Keep the dot below y after qu, including in legacy qụy spellings.
+        return s.replace('quì', 'quỳ').replace('qụy', 'quỵ').strip()
 
     # COMMANDS
     @commands.group(name="noitu", invoke_without_command=True)

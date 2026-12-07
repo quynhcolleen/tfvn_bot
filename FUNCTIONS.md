@@ -318,7 +318,7 @@ account write.
 | `crocodile` | Everyone (guild only) | Show the caller's newest 10 pending or active Crocodile Dentist games in the current server |
 | `crocodile challenge [teeth] @user1 [@user2 @user3 @user4]` | Everyone (guild only) | Create a 2–5 player challenge; `teeth` must precede the mentions, defaults to 13, and accepts 2–25 |
 | `crocodile fire <game_id>` | Host (guild only) | Recreate the authoritative invitation or gameplay panel for an open game in the current channel without resetting its state or deadlines |
-| `noitu` | Channel-bound | Word-chain rules embed; a valid move leaving no unused continuation wins **50 TC** |
+| `noitu` | Channel-bound | Word-chain rules embed. A valid move leaving no unused continuation wins **50 TC**. Recognized tone-placement variants such as `nguỵ` and `ngụy` count as the same move. |
 | `noitu status` | Channel-bound | Current word and used-word list |
 | `noitu top` | Channel-bound | All-time win leaderboard from `transaction_logs` (`word_connect_win`); top 10 by win count |
 | `noitu hint` | Channel-bound | Hint for the chain |
