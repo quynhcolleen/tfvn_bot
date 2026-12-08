@@ -1,6 +1,7 @@
 import asyncio
 from copy import deepcopy
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, mock_open, patch
@@ -13,6 +14,7 @@ from cogs.daily_reward.user_account import TRANSACTION_LABELS
 from cogs.minigames._card_game_economy import CardGameBank
 from cogs.minigames.vietnamese_king import vietnamese_king
 from cogs.minigames.word_connect import word_connect
+from dataloader import DataLoader
 
 
 class FakeContextCollection:
@@ -314,6 +316,69 @@ class TestWordGameRewards(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.context.record["current_word"], "hoa lá")
         self.assertEqual(fixture.context.record["last_player_id"], 42)
         self.assertEqual(fixture.context.record["last_valid_message_id"], message.id)
+
+    def test_word_connect_dictionary_contains_sorted_canonical_spellings(self):
+        fixture = self.make_game("word_connect")
+        data_dir = Path(__file__).resolve().parents[1] / "data"
+        words = DataLoader(str(data_dir)).load_lines("word_connect_valid_list.txt")
+        normalize = fixture.cog._normalize_old_tone
+
+        self.assertEqual(len(words), len(set(words)))
+        self.assertTrue(all(left < right for left, right in zip(words, words[1:])))
+        self.assertEqual({word for word in words if normalize(word) != word}, set())
+        self.assertIn("a ngủy", words)
+        for variant, canonical in (
+            ("a nguỵ", "a ngụy"),
+            ("đột qụy", "đột quỵ"),
+            ("giạc chừng", "gịac chừng"),
+            ("bao tơì", "bao tời"),
+            ("con ngươí", "con ngưới"),
+        ):
+            with self.subTest(variant=variant):
+                self.assertEqual(normalize(variant), canonical)
+                self.assertIn(canonical, words)
+                self.assertNotIn(variant, words)
+
+    async def test_word_connect_accepts_both_spellings_of_dot_tone_word(self):
+        for spelling in ("a nguỵ", "a ngụy", "a nguy\u0323"):
+            with self.subTest(spelling=spelling):
+                fixture = self.make_game("word_connect")
+                fixture.context.record.update(current_word="bi a", used_words=["bi a"])
+                fixture.bot.WORD_CONNECT_WORDS.extend(["a ngụy", "ngụy binh"])
+                cog = word_connect.WordConnectCommandCog(fixture.bot)
+
+                await cog.on_message(self.make_message(fixture, content=spelling))
+
+                self.assertEqual(fixture.context.record["current_word"], "a ngụy")
+                self.assertEqual(fixture.context.record["used_words"], ["bi a", "a ngụy"])
+                self.assertEqual(fixture.accounts.calls, [])
+
+    async def test_word_connect_continues_a_saved_word_with_legacy_tone_placement(self):
+        fixture = self.make_game("word_connect")
+        fixture.context.record.update(current_word="a nguỵ", used_words=["a nguỵ"])
+        fixture.bot.WORD_CONNECT_WORDS.extend(["a ngụy", "ngụy binh", "binh lính"])
+        cog = word_connect.WordConnectCommandCog(fixture.bot)
+
+        await cog.on_message(self.make_message(fixture, content="ngụy binh"))
+
+        self.assertEqual(fixture.context.record["current_word"], "ngụy binh")
+        self.assertEqual(fixture.context.record["used_words"], ["a ngụy", "ngụy binh"])
+        self.assertEqual(fixture.accounts.calls, [])
+
+    async def test_word_connect_rejects_replay_of_saved_legacy_spelling(self):
+        fixture = self.make_game("word_connect")
+        history = ["a nguỵ", "nguỵ binh", "binh lính"]
+        fixture.context.record.update(current_word=history[-1], used_words=history)
+        fixture.bot.WORD_CONNECT_WORDS.extend(["a ngụy", "ngụy binh", "binh lính"])
+        cog = word_connect.WordConnectCommandCog(fixture.bot)
+        message = self.make_message(fixture, content="ngụy binh")
+
+        await cog.on_message(message)
+
+        self.assertIn("Từ này đã được sử dụng", self.output_text(message))
+        self.assertEqual(cog.used_words, ["a ngụy", "ngụy binh", "binh lính"])
+        self.assertEqual(fixture.context.record["used_words"], history)
+        self.assertEqual(fixture.accounts.calls, [])
 
     async def test_word_connect_rejected_moves_never_credit(self):
         for case in ("same_player", "already_used", "wrong_connection"):

@@ -318,17 +318,30 @@ account write.
 | `crocodile` | Everyone (guild only) | Show the caller's newest 10 pending or active Crocodile Dentist games in the current server |
 | `crocodile challenge [teeth] @user1 [@user2 @user3 @user4]` | Everyone (guild only) | Create a 2–5 player challenge; `teeth` must precede the mentions, defaults to 13, and accepts 2–25 |
 | `crocodile fire <game_id>` | Host (guild only) | Recreate the authoritative invitation or gameplay panel for an open game in the current channel without resetting its state or deadlines |
-| `noitu` | Channel-bound | Word-chain rules embed; a valid move leaving no unused continuation wins **50 TC** |
+| `noitu` | Channel-bound | Word-chain rules embed. A valid move leaving no unused continuation wins **50 TC**. Recognized tone-placement variants such as `nguỵ` and `ngụy` count as the same move. |
 | `noitu status` | Channel-bound | Current word and used-word list |
 | `noitu top` | Channel-bound | All-time win leaderboard from `transaction_logs` (`word_connect_win`); top 10 by win count |
 | `noitu hint` | Channel-bound | Hint for the chain |
 | `noitu end` | Channel-bound | Reset the current game without awarding TC |
-| `noitu analyze` | Channel-bound | Analyze connectivity of the current word |
+| `noitu analyze` | Channel-bound | Rate the latest player move in the current round by checking legal replies, counters, and the choices available when the move was played. |
 | `vtv` | Channel-bound | Vua Tiếng Việt rules + current scramble; the first correct solver wins **10 TC** |
 | `vtv status` | Channel-bound | Current puzzle status |
 | `vtv top` | Channel-bound | All-time win leaderboard from `transaction_logs` (`vietnamese_king_win`); top 10 by win count |
 | `vtv next` | Channel-bound | Skip the current puzzle and start a new letter-scramble round without awarding TC |
 | `vtv hint` | Channel-bound | Reveal a letter hint; exhausting hints starts a new round without awarding TC |
+
+`noitu analyze` applies the first matching rating below. It excludes phrases already
+used before the move and any phrases played along the hypothetical line. A winning
+move leaves the next player with no legal reply.
+
+| Rating | When it applies |
+| --- | --- |
+| Forced | The player had only one legal choice. |
+| Blunder | The next player has an immediate winning reply. |
+| Miss | A different choice would have won immediately. |
+| Brilliant | Every legal reply allows an immediate winning counter. |
+| Great | Every other choice would have given the next player an immediate win. |
+| Good | The move avoids an immediate loss and at least one other choice was also safe. |
 
 **Background:** Crocodile Dentist stores pending and active games in
 `crocodile_games`, so invitation responses, turns, pressed teeth, and the hidden
@@ -354,6 +367,41 @@ mentions, and stay silent outside a configured game channel.
 `cogs.minigames.slot_machine.slot_machine`, and `cogs.minigames.sicbo.sicbo`;
 persistent Crocodile Dentist lives in `cogs.minigames.crocodile_dentist.crocodile`.
 `sicbo_start` remains an alias of `sicbo`.
+
+---
+
+## Wrapped 2026
+
+| Command | Access | Description |
+| --- | --- | --- |
+| `wrapped_2026` | Everyone (guild) | Posts the requesting member's 2026 chat recap in the current channel |
+
+Use the configured prefix, for example `!tfd wrapped_2026`. The first card
+appears in the channel immediately. The requester can use **Trước** and **Sau**
+to browse the thirteen portrait PNG cards.
+They include message totals, first and most recent active dates, longest streak,
+monthly and weekday charts, busiest hour, busiest date, up to three eligible
+channels, up to three longest sent messages by character count, and the total
+images uploaded. **Tin nhắn dài nhất** shows counts and dates in Vietnam time.
+A link to the original appears when its public, non-NSFW text channel is visible
+to the member and they can read its message history. **Ảnh đã gửi** counts each
+image attachment, including GIF uploads. It excludes links, embeds, and stickers,
+and shows that data is unavailable when the snapshot lacks an image count.
+**Bạn hay trả lời** shows the reply count and its share of sent messages.
+**Emoji dùng nhiều nhất** ranks up to three emoji by how often you sent them.
+**Bạn hay trò chuyện với ai** shows current members you replied to most often.
+The recap shows the page as text if image rendering fails or the bot lacks
+**Embed Links** or **Attach Files** in the channel.
+
+Everyone who can see the channel sees the current page. Only the requester
+can change the page. Controls expire after three minutes of inactivity, and
+the last card stays visible. Run the command again to post the latest recap.
+
+December previews are updated at 07:00 Vietnam time using data through the
+previous day. The final includes December 31 and stays available after
+publication. The report shows its cutoff even if the next refresh is delayed.
+
+**Module:** `cogs.wrapped_up.wrapped_2026`
 
 ---
 
@@ -856,7 +904,7 @@ custom_role, update_custom_role, custom_room
 jobremind, jobremind add
 bedtime, bedtime add, bedtime remove, bedtime list
 giveaway, giveaway settings, giveaway list, giveaway entries, giveaway end, giveaway reroll
-vote, highlight, quote, hash_verify, softotp, softotp get, softotp verify, big_speaker, random_member, lunch, save_image
+vote, highlight, quote, hash_verify, softotp, softotp get, softotp verify, big_speaker, random_member, lunch, save_image, wrapped_2026
 kick, ban, unban, softban, unsoftban, mute, unmute, timeout, untimeout, warn, check_warn, scam_check
 nickchange, roleroll, roleunroll, rolecopy
 purge, purge_user, clean_before

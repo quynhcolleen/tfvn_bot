@@ -706,6 +706,12 @@ HELP_TOPICS = (
         color=0x9B59B6,
         sections=(
             HelpSection(
+                name="Tổng kết 2026",
+                entries=(
+                    _entry("wrapped_2026", "Chia sẻ bản tổng kết chat 2026 của bạn trong kênh."),
+                ),
+            ),
+            HelpSection(
                 name="Meter & thẻ vui",
                 entries=(
                     _entry(

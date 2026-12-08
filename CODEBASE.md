@@ -70,6 +70,8 @@ tfvn_bot/
 ├── scripts/
 │   ├── migrate_nsfw_gifs.py        Moves legacy GIF lists into Mongo global variables
 │   ├── migrate_guild_variables.py  Previews/copies legacy announcement settings into one guild
+│   ├── build_wrapped_2026.py        Builds a guild recap batch from lake message metadata
+│   ├── publish_wrapped_2026.py      Validates, stages, and atomically publishes recap batches
 │   ├── prepare_lunch_assets.py     Prepares the upstream lunch catalog and food image sheets
 │   ├── prepare_tarot_assets.py     Downloads and crops public-domain RWS scans into assets/tarot/
 │   ├── vietnamese_king_data_prepare.py
@@ -285,6 +287,11 @@ tfvn_bot/
     │   ├── variable_setting.py         Guild and shared settings commands, plus cache loading
     │   ├── _editable_settings.py       Shared Mongo settings the settings commands can edit
     │   └── _guild_variables.py         Guild setting whitelist, channel ID normalization, lookups, and unique index
+    ├── wrapped_up/
+    │   ├── wrapped_2026.py               Public recap command and bounded snapshot reads
+    │   ├── _wrapped_2026_data.py         Shared aggregate validation and collection names
+    │   ├── _wrapped_2026_card.py         Portrait PNG rendering with Pillow and bundled fonts
+    │   └── _wrapped_2026_ui.py           Public card delivery, owner-only navigation, and text fallback
     └── utils/
         ├── giveaway.py                  Persistent views, entries, scheduling, rerolls, and guild role settings
         ├── _giveaway_helpers.py         Duration/prize parsing, blacklist/bonus weights, and weighted draws
@@ -385,6 +392,19 @@ MongoDB collections are created lazily. Major groups are:
   Gateway credentials and keeps relevant cached values in `details.before`.
   [Moderation log setup](README.md#moderation-logs)
 - Economy: `user_accounts` (including versioned `cultivation` state), `daily_rewards_logs`, `transaction_logs`, `shop_items`, `shop_inventory`, `shop_custom_roles`, `shop_custom_rooms`, `shop_migrations`
+- Wrapped 2026: `wrapped_2026_members` holds immutable member rows keyed by
+  `(guild_id, run_id, member_id)` and an active publication at each guild's
+  numeric `_id`. The lake publisher advances the publication after staging a
+  complete batch. Existing publications in `wrapped_2026_publications` remain
+  readable. A test guild without a publication can read a standalone member
+  row with its own `data_through` and an omitted `run_id`. The optional
+  `longest_messages` aggregate stores message and channel IDs, character counts,
+  and Vietnam dates. The optional `photo_count` stores the image attachment
+  total when every qualifying message has known attachment data. Optional
+  `reply_count`, `top_emojis`, and `top_reply_partners` store reply and emoji
+  totals and rankings. The builder resolves reply targets within the same
+  guild and reporting period. Message text stays in the lake. The command reads
+  once per invocation and keeps the selected recap in memory for navigation.
 - Cultivation audit: append-only `cultivation_events`; TC exchanges also write `transaction_logs`
 - Social state: `interactions`, `nsfw_settings`, `images`, `marriages`, `marriage_proposals`, `triggered_replies`, `interaction_streaks`. Pair streaks are unique per guild `(user_a, user_b)` with Vietnam calendar dates (UTC+7); a chain stays live if `last_active_date` is today or yesterday. A day counts when both members reply to each other that date (`pending_reply_date` and `pending_reply_ids` until both have replied) or both join the same non-AFK voice or stage channel. Credited days are kept on `active_dates` for the `streak @user` weekday board. Current counts of 3, 7, 30, 100, or 365 ping both members in the channel that credited the day, once per milestone per pair (`announced_milestones`; older rows treat every milestone at or below the stored streak as already noticed). `streak` lists every credited pair for the caller, including broken chains; `streak @user` shows one pair
 - Soft OTP issuances: `softotp_issuances` stores guild/member/challenge bindings for `tfotp1.<key-id>.<unix>.<code>` tokens. Lookup `_id` is a SHA-256 of guild, challenge, key ID, issue time, and code; the user ID stays out of the token. Verify authenticates only the active HMAC key and does not scan the guild. Unique `(guild_id, user_id, challenge)` prevents duplicate live codes per member

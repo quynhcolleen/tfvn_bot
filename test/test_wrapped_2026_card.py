@@ -1,0 +1,89 @@
+from datetime import date
+from io import BytesIO
+import unittest
+
+from PIL import Image
+
+from cogs.wrapped_up._wrapped_2026_card import CARD_SIZE, render_wrapped_card
+from cogs.wrapped_up._wrapped_2026_ui import PAGE_TITLES
+
+
+STATS = {
+    "message_count": 780,
+    "active_days": 123,
+    "first_active_date": "2026-01-05",
+    "last_active_date": "2026-12-07",
+    "longest_streak_days": 12,
+    "monthly_counts": list(range(10, 121, 10)),
+    "weekday_counts": [90, 100, 110, 120, 130, 140, 90],
+    "busiest_hour": 23,
+    "peak_count": 38,
+    "peak_date": "2026-12-05",
+    "longest_messages": [{"character_count": 2000, "sent_date": "2026-12-05"}],
+    "photo_count": 46,
+    "reply_count": 238,
+    "top_emojis": [
+        {"emoji": "❤️", "count": 42},
+        {"emoji": "<:dance:123456789012345678>", "count": 25},
+        {"emoji": "👩‍💻", "count": 13},
+    ],
+    "top_reply_partners": [{"member_id": 234567890123456789, "count": 37}],
+}
+
+
+class TestWrapped2026Cards(unittest.TestCase):
+    def render(self, page, *, stats=STATS, cutoff=date(2026, 12, 7), channels=(), partners=()):
+        return render_wrapped_card(
+            page=page,
+            title=PAGE_TITLES[page],
+            stats=stats,
+            data_through=cutoff,
+            is_final=cutoff == date(2026, 12, 31),
+            display_name="Nguyễn Minh Châu",
+            channels=channels,
+            partners=partners,
+        )
+
+    def test_every_page_produces_a_distinct_portrait_png(self):
+        cards = set()
+        for page, title in enumerate(PAGE_TITLES):
+            with self.subTest(title=title):
+                card = self.render(
+                    page, channels=(("phòng-chung", 180),), partners=(("Minh Trần", 37),),
+                )
+                with Image.open(BytesIO(card)) as image:
+                    self.assertEqual(image.size, CARD_SIZE)
+                    self.assertEqual(image.format, "PNG")
+                    image.load()
+                cards.add(card)
+        self.assertEqual(len(cards), len(PAGE_TITLES))
+
+    def test_zero_activity_and_new_profile_values_change_the_card(self):
+        original = self.render(0)
+        self.assertNotEqual(self.render(0, stats=None), original)
+        self.assertNotEqual(self.render(0, stats={**STATS, "message_count": 781}), original)
+        self.assertEqual(self.render(0), original)
+
+    def test_partial_month_and_missing_longest_messages_have_graphical_states(self):
+        self.assertNotEqual(self.render(3, cutoff=date(2026, 1, 5)), self.render(3))
+        legacy = {key: value for key, value in STATS.items() if key != "longest_messages"}
+        self.assertNotEqual(self.render(8, stats=legacy), self.render(8))
+
+    def test_photo_cards_distinguish_zero_and_unavailable_counts(self):
+        legacy = {key: value for key, value in STATS.items() if key != "photo_count"}
+        self.assertEqual(len({
+            self.render(9), self.render(9, stats={**STATS, "photo_count": 0}),
+            self.render(9, stats=legacy),
+        }), 3)
+
+    def test_reply_and_emoji_cards_distinguish_missing_and_empty_counts(self):
+        for page, field, empty in ((10, "reply_count", 0), (11, "top_emojis", [])):
+            with self.subTest(field=field):
+                legacy = {key: value for key, value in STATS.items() if key != field}
+                self.assertEqual(len({
+                    self.render(page), self.render(page, stats={**STATS, field: empty}),
+                    self.render(page, stats=legacy),
+                }), 3)
+
+    def test_reply_partner_card_renders_visible_names_or_an_empty_state(self):
+        self.assertNotEqual(self.render(12), self.render(12, partners=(("Minh Trần", 37),)))

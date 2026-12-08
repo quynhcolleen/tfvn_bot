@@ -352,6 +352,190 @@ replies.
 
 ## Community systems
 
+### Wrapped 2026
+
+`wrapped_2026` posts the first of thirteen portrait PNG cards directly in the
+current channel. With `COMMAND_PREFIX="!tfd "`, members type `!tfd wrapped_2026`.
+Anyone who can see that channel can read the current card. The requester uses
+**Trước** and **Sau** to change the page for everyone. Grant the bot **Embed
+Links** and **Attach Files** to show the PNG cards. The recap uses text if
+rendering fails or either permission is unavailable. The
+`wrapped_2026_members` collection in the MongoDB database configured by `DB_NAME`
+holds member recaps and each guild's active publication. The data lake supplies
+the aggregate rows.
+
+Schedule one lake job per guild at **00:00 UTC (07:00 Vietnam time)** on December
+1–31, 2026 and January 1, 2027. Wait for the lake's complete-coverage watermark
+before building. Retry failed or late jobs with the intended cutoff. The bot
+keeps serving the last successful snapshot during delays and marks the December
+31 cutoff as final. No further scheduled runs are needed after the final publish.
+
+In the lake, save or stream UTF-8 NDJSON with one JSON message document per
+line. The builder uses `guild_id`, `id`, `channel_id`, `timestamp` with UTC
+offset, `type`, `author.id`, `author.bot` when present, and optional `webhook_id`
+and `flags`.
+The builder also accepts archived records with `message_id`, `author_id`, and
+`reply_to`, including MongoDB Extended JSON `$numberLong` IDs and `$date`
+timestamps. Use a human-message archive if it lacks author bot and webhook
+metadata. Both formats use original send dates within the 2026 Vietnam calendar.
+
+For example, one line of `messages.ndjson` can contain this archived message.
+
+```json
+{"guild_id":{"$numberLong":"123456789012345678"},"message_id":{"$numberLong":"1567051200000000001"},"author_id":{"$numberLong":"345678901234567890"},"channel_id":{"$numberLong":"234567890123456789"},"timestamp":{"$date":"2026-12-05T12:00:00.000Z"},"reply_to":null,"content":"Chào mọi người 👋","attachments":[]}
+```
+
+For the longest-message page, the builder uses `content_length` when present.
+Supply it as a nonnegative integer counting Unicode code points. When that
+field is absent, the builder counts the Discord message's `content` string if
+available. The ranking includes messages with a positive known length.
+For **Ảnh đã gửi**, supply a nonnegative integer `photo_count` on each message or
+keep its Discord `attachments` array, including empty arrays. The builder prefers
+the explicit count. For an attachment, it checks `content_type` for `image/*`
+and falls back to a common image filename extension when the type is missing
+or generic. Each image attachment counts separately, including uploaded GIFs.
+Links, embeds, and stickers are excluded.
+
+The reply count uses `reply_to` in archive records or the Discord reply type.
+To rank reply partners, the builder resolves the referenced message from the
+same guild and reporting period in the input. Unresolved and self-replies still
+count as replies. The emoji ranking reads `content` in the lake, including
+Unicode and Discord custom emoji. Keep message text in the lake and publish
+only the counts, emoji tokens, and partner IDs.
+
+Use `--assume-guild-for-missing` only when the upstream export is already
+scoped to the requested guild.
+Pass `--eligible-channel-id` once per admin-approved public, non-NSFW text
+channel. With no approved IDs, the recap has no channel rankings.
+
+Run the builder from the repository root on the lake host where the archive is
+available. Pass the verified, inclusive archive coverage as Vietnam calendar
+dates. The archive must cover January 1 through the requested recap cutoff.
+This example builds through December 7, 2026.
+
+```bash
+python -m scripts.build_wrapped_2026 messages.ndjson \
+  --guild-id 123456789012345678 --data-through 2026-12-07 \
+  --coverage-start 2026-01-01 --coverage-through 2026-12-07 \
+  --eligible-channel-id 234567890123456789 --output wrapped-batch.json
+```
+
+Omit `--data-through` for yesterday in Vietnam time, capped at December 31,
+2026. Pass an explicit cutoff when replaying a run. With `--output` omitted,
+the builder writes the aggregate batch to standard output.
+
+The batch has `guild_id`, inclusive `data_through`, and `members`. Each member
+row has `member_id`, `message_count`, `active_days`, `first_active_date`,
+`last_active_date`, `longest_streak_days`, `monthly_counts` (12, January first),
+`weekday_counts` (7, Monday first), `busiest_hour` (0–23), `peak_date`,
+`peak_count`, and `top_channels` (up to three `{channel_id, count}` entries).
+The optional `longest_messages` array holds up to three entries with
+`message_id`, `channel_id`, `character_count`, and `sent_date` in Vietnam time.
+Sort by descending `character_count`, with the smaller `message_id` first on
+ties. A missing or empty array displays an empty **Tin nhắn dài nhất** page.
+The optional member `photo_count` is the total image attachment count. The
+builder omits it if any qualifying message has unknown attachment data.
+**Ảnh đã gửi** displays `0` for a known zero and shows that data is unavailable
+when the field is absent, including in older snapshots.
+The optional `reply_count` is the number of replies sent. `top_emojis` holds up
+to three `{emoji, count}` entries and is omitted when content is incomplete.
+`top_reply_partners` holds up to three `{member_id, count}` entries. Both arrays
+sort by descending count, with the emoji token or numeric member ID first on
+ties. Only current guild members appear on the partner card.
+Use integer Discord IDs and `YYYY-MM-DD` dates. Omit members with zero qualifying
+messages. The publisher validates the batch before writing any rows.
+
+Move only `wrapped-batch.json` to the publisher if it runs on a separate host.
+Validate the batch before publishing.
+
+```bash
+python -m scripts.publish_wrapped_2026 wrapped-batch.json
+```
+
+To publish, use the `DB_*` settings for the target MongoDB database and run
+with `--apply`.
+
+```bash
+python -m scripts.publish_wrapped_2026 wrapped-batch.json --apply
+```
+
+The publisher advances the guild publication after staging all member rows.
+Same-cutoff and older retries leave the active snapshot in place. Monitor the
+job exit status and reported cutoff. Avoid pruning rows referenced by the
+active pointer or a reader that started before a publish.
+
+For a development-server check, load `cogs.wrapped_up.wrapped_2026` with
+`cogs.help`. For a guild without a published snapshot, paste this single sample
+document into `wrapped_2026_members` in the test database. Replace both ID
+placeholders with the corresponding Discord IDs inside the `$numberLong` strings.
+Use an importer that decodes MongoDB Extended JSON and verify that both stored
+IDs have BSON type `Int64` (`Long`). If entering the fields in a database editor,
+select `Int64` for each ID and enter only its digits.
+The sample's `data_through` supplies the preview cutoff, and the automatic
+publisher supplies a `run_id` only for scheduled batches.
+
+```json
+{
+  "guild_id": { "$numberLong": "SERVER_ID" },
+  "member_id": { "$numberLong": "USER_ID" },
+  "data_through": "2026-12-07",
+  "message_count": 780,
+  "active_days": 123,
+  "first_active_date": "2026-01-05",
+  "last_active_date": "2026-12-07",
+  "longest_streak_days": 12,
+  "monthly_counts": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+  "weekday_counts": [90, 100, 110, 120, 130, 140, 90],
+  "busiest_hour": 21,
+  "peak_date": "2026-12-05",
+  "peak_count": 38,
+  "photo_count": 126,
+  "reply_count": 238,
+  "top_emojis": [
+    { "emoji": "❤️", "count": 42 },
+    { "emoji": "😂", "count": 31 },
+    { "emoji": "🎉", "count": 19 }
+  ],
+  "top_reply_partners": [
+    { "member_id": { "$numberLong": "345678901234567890" }, "count": 82 }
+  ],
+  "top_channels": [],
+  "longest_messages": [
+    {
+      "message_id": { "$numberLong": "1567051200000000001" },
+      "channel_id": { "$numberLong": "123456789012345678" },
+      "character_count": 2000,
+      "sent_date": "2026-12-05"
+    },
+    {
+      "message_id": { "$numberLong": "1556179564032000002" },
+      "channel_id": { "$numberLong": "123456789012345678" },
+      "character_count": 1760,
+      "sent_date": "2026-11-05"
+    },
+    {
+      "message_id": { "$numberLong": "1544944300032000003" },
+      "channel_id": { "$numberLong": "123456789012345678" },
+      "character_count": 1420,
+      "sent_date": "2026-10-05"
+    }
+  ]
+}
+```
+
+Run Wrapped as the test member and confirm with a second account that both
+accounts can see the card and only the requester can change it. Use **Trước**
+and **Sau** to verify that each new card replaces the previous one in the same
+message. **Tin nhắn dài nhất** shows the dates and
+counts for these synthetic entries. Original message links appear for public,
+non-NSFW text channels where the member has View Channel and Read Message
+History. The sample also supplies counts for images, replies, and emoji.
+Substitute a current guild member's ID to populate the reply partner card.
+Add the optional fields to an existing mock row to populate the new cards.
+A standalone row needs its own `data_through` and an omitted `run_id`. To test
+scheduled updates, use the publisher to advance the test guild from a synthetic
+preview to a synthetic final.
+
 ### Bedtime reminders
 
 Administrators can assign one recurring bedtime to each member in a guild.
