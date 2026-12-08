@@ -323,12 +323,25 @@ account write.
 | `noitu top` | Channel-bound | All-time win leaderboard from `transaction_logs` (`word_connect_win`); top 10 by win count |
 | `noitu hint` | Channel-bound | Hint for the chain |
 | `noitu end` | Channel-bound | Reset the current game without awarding TC |
-| `noitu analyze` | Channel-bound | Analyze connectivity of the current word |
+| `noitu analyze` | Channel-bound | Rate the latest player move in the current round by checking legal replies, counters, and the choices available when the move was played. |
 | `vtv` | Channel-bound | Vua Tiếng Việt rules + current scramble; the first correct solver wins **10 TC** |
 | `vtv status` | Channel-bound | Current puzzle status |
 | `vtv top` | Channel-bound | All-time win leaderboard from `transaction_logs` (`vietnamese_king_win`); top 10 by win count |
 | `vtv next` | Channel-bound | Skip the current puzzle and start a new letter-scramble round without awarding TC |
 | `vtv hint` | Channel-bound | Reveal a letter hint; exhausting hints starts a new round without awarding TC |
+
+`noitu analyze` applies the first matching rating below. It excludes phrases already
+used before the move and any phrases played along the hypothetical line. A winning
+move leaves the next player with no legal reply.
+
+| Rating | When it applies |
+| --- | --- |
+| Forced | The player had only one legal choice. |
+| Blunder | The next player has an immediate winning reply. |
+| Miss | A different choice would have won immediately. |
+| Brilliant | Every legal reply allows an immediate winning counter. |
+| Great | Every other choice would have given the next player an immediate win. |
+| Good | The move avoids an immediate loss and at least one other choice was also safe. |
 
 **Background:** Crocodile Dentist stores pending and active games in
 `crocodile_games`, so invitation responses, turns, pressed teeth, and the hidden

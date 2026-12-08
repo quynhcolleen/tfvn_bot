@@ -17,6 +17,51 @@ from cogs.minigames._word_game_leaderboard import (
 
 logger = logging.getLogger(__name__)
 WIN_REWARD = 50
+MOVE_ANALYSIS = {
+    "forced": "Nước đi bắt buộc. Đây là cách nối hợp lệ duy nhất ở lượt đó.",
+    "blunder": "Nước đi sai lầm. Người chơi tiếp theo có thể chốt ván ngay.",
+    "miss": "Bỏ lỡ cơ hội. Ở lượt đó có một cách nối khác để chốt ván ngay.",
+    "brilliant": "Nước đi xuất sắc! Mỗi cách đáp lại đều mở ra một nước chốt ván ở lượt sau.",
+    "great": "Nước đi rất hay! Đây là lựa chọn duy nhất chặn được nước thắng ngay của đối phương.",
+    "good": "Nước đi bình thường. Người tiếp theo có cách nối khiến lượt sau chưa thể chốt ván.",
+}
+
+
+def _index_words_by_first(words: list[str]) -> dict[str, set[str]]:
+    index: dict[str, set[str]] = {}
+    for word in words:
+        index.setdefault(word.split()[0], set()).add(word)
+    return index
+
+
+def _rate_last_move(history: list[str], words_by_first: dict[str, set[str]]) -> str | None:
+    """Compare the chosen move to its alternatives using legal replies and counters."""
+    previous, move = history[-2:]
+    used_before_move = set(history[:-1])
+
+    def continuations(*line: str) -> set[str]:
+        last_syllable = line[-1].split()[-1]
+        candidates = words_by_first.get(last_syllable, set())
+        return candidates.difference(used_before_move, line)
+
+    def can_win_immediately_after(*line: str) -> bool:
+        return any(not continuations(*line, reply) for reply in continuations(*line))
+
+    replies = continuations(move)
+    if not replies:
+        return None
+    alternatives = continuations(previous) - {move}
+    if not alternatives:
+        return "forced"
+    if can_win_immediately_after(move):
+        return "blunder"
+    if any(not continuations(alternative) for alternative in alternatives):
+        return "miss"
+    if all(can_win_immediately_after(move, reply) for reply in replies):
+        return "brilliant"
+    if all(can_win_immediately_after(alternative) for alternative in alternatives):
+        return "great"
+    return "good"
 
 
 class WordConnectCommandCog(commands.Cog):
@@ -29,6 +74,7 @@ class WordConnectCommandCog(commands.Cog):
         if not isinstance(self.bot.global_vars["WORD_CONNECT_GAMES_CHANNELS"], list):
             self.bot.global_vars["WORD_CONNECT_GAMES_CHANNELS"] = [self.bot.global_vars["WORD_CONNECT_GAMES_CHANNELS"]]
         self.word_list: list[str] = self.bot.WORD_CONNECT_WORDS
+        self._words_by_first = _index_words_by_first(self.word_list)
         self.channel_games: list[str] = [str(channel_id) for channel_id in self.bot.global_vars["WORD_CONNECT_GAMES_CHANNELS"]]
         self.db = bot.db
         self.bank = CardGameBank(self.db)
@@ -107,12 +153,9 @@ class WordConnectCommandCog(commands.Cog):
     def _random_word(self) -> str:
         # A new round must ignore the previous round's used words. Selecting
         # from valid starters also avoids an endless retry on an exhausted list.
-        words_by_first = {}
-        for word in self.word_list:
-            words_by_first.setdefault(word.split()[0], set()).add(word)
         starters = [
             word for word in self.word_list
-            if words_by_first.get(word.split()[-1], set()) - {word}
+            if self._words_by_first.get(word.split()[-1], set()) - {word}
         ]
         if not starters:
             raise ValueError("Word Connect needs at least one playable starting word")
@@ -404,70 +447,34 @@ class WordConnectCommandCog(commands.Cog):
         await self._send_game_message(ctx.channel, response, ctx.message.id)
 
     @noitu.command(name="analyze")
-    async def wordconnect_analyze(self, ctx):
+    async def wordconnect_analyze(self, ctx: commands.Context) -> None:
+        if not self._is_word_connect_channel(ctx.channel.id):
+            return
+
         word = self.current_word.lower().strip()
-        if word not in self.word_list:
+        if word not in self._words_by_first.get(word.partition(" ")[0], ()):
             await ctx.send("❌ Từ này không có trong từ điển.")
             return
-        
-        # get the previous word
-        prev_word = self.used_words[-2]
+        if len(self.used_words) < 2 or self.used_words[-1] != word:
+            await ctx.send("🔍 Ván này chưa có nước đi của người chơi để phân tích.")
+            return
 
-        next_of_the_prev = self._top_words(prev_word)
-
-        # find the next possible words
-        next_words = self._top_words(word)
-
-        if not next_words:
+        rating = _rate_last_move(self.used_words, self._words_by_first)
+        if rating is None:
             await ctx.send("❌ Không có từ nào có thể nối tiếp từ này.")
             return
-        
-        # if the previous of last word in self.used_words is forced then react with forcedmove
-        if len(next_of_the_prev) == 1:
-            channel = ctx.channel
-            if self.last_valid_message_id:
-                try:
-                    last_message = await channel.fetch_message(self.last_valid_message_id)
-                    await last_message.add_reaction(self.rate_icon["forced"])
-                except discord.NotFound:
-                    pass
-            await ctx.send("🔍 Phân tích: Đây là nước đi bắt buộc.")
-            return
 
-        # if there is the next words more than one word but only one word that lead to instant dead end
-        # check if any next_words[i][1] == 0:
-        for i in next_words:
-            if i[1] == 0:
-                channel = ctx.channel
-                if self.last_valid_message_id:
-                    try:
-                        last_message = await channel.fetch_message(self.last_valid_message_id)
-                        await last_message.add_reaction(self.rate_icon["blunder"])
-                    except discord.NotFound:
-                        pass
-                await ctx.send("🔍 Phân tích: Đây là nước đi ngôn tình (lù)!!")
-                return
-
-
-        # brilliant if the word leads to next word can lead to 2 forced move lead to dead ends
-        for next_word, dead_count in next_words:
-            next_next_words = self._top_words(next_word)
-            forced_count = sum(1 for w in next_next_words if self._count_next_possible_words(w[0], self.word_list) == 1)
-            if forced_count >= 2:
-                channel = ctx.channel
-                if self.last_valid_message_id:
-                    try:
-                        last_message = await channel.fetch_message(self.last_valid_message_id)
-                        await last_message.add_reaction(self.rate_icon["brilliant"])
-                    except discord.NotFound:
-                        pass
-                await ctx.send("🔍 Phân tích: Nước đi xuất sắc! Rất khó để đối phương phản công.")
-                return
-        
-        await ctx.message.add_reaction(self.rate_icon["good"])
-        await ctx.send("🔍 Phân tích: Nước đi này bình thường.")
-
-
+        message_id = self.last_valid_message_id
+        if message_id is not None:
+            try:
+                last_message = await ctx.channel.fetch_message(message_id)
+            except discord.NotFound:
+                pass  # The move may have been played in a different game channel.
+            except discord.HTTPException:
+                logger.exception("Failed to fetch Word Connect move message=%s", message_id)
+            else:
+                await self._add_reaction(last_message, self.rate_icon[rating])
+        await ctx.send(f"🔍 **{word}** — {MOVE_ANALYSIS[rating]}")
 
     # MESSAGE LISTENER
     @commands.Cog.listener()
