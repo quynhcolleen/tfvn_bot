@@ -1,4 +1,4 @@
-"""Read a member's published 2026 recap and open a private Discord view."""
+"""Publish the invoking member's 2026 recap in the command channel."""
 
 import asyncio
 from dataclasses import dataclass
@@ -29,7 +29,6 @@ from cogs.wrapped_up._wrapped_2026_ui import Wrapped2026View
 logger = logging.getLogger(__name__)
 NO_MENTIONS = discord.AllowedMentions.none()
 UNAVAILABLE = "Chưa thể mở Wrapped 2026. Bạn thử lại sau nhé."
-LAUNCHER_TIMEOUT = 180
 READ_TIMEOUT = 5
 
 
@@ -84,91 +83,14 @@ def read_recap(db: Database, guild_id: int, member_id: int) -> Recap | None:
         return Recap(data_through, is_final, member)
 
 
-class WrappedLauncher(discord.ui.View):
-    def __init__(self, cog: "Wrapped2026", guild_id: int, member_id: int) -> None:
-        super().__init__(timeout=LAUNCHER_TIMEOUT)
-        self.cog = cog
-        self.guild_id = guild_id
-        self.member_id = member_id
-        self.message: discord.Message | None = None
-        self._opening = asyncio.Lock()
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.guild_id == self.guild_id and interaction.user.id == self.member_id:
-            return True
-        await interaction.response.send_message(
-            "Chỉ người đã gọi lệnh mới có thể mở Wrapped này.",
-            ephemeral=True,
-            allowed_mentions=NO_MENTIONS,
-        )
-        return False
-
-    @discord.ui.button(label="Xem Wrapped 2026", style=discord.ButtonStyle.primary)
-    async def open_recap(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if self._opening.locked() or button.disabled:
-            await interaction.response.send_message(
-                "Wrapped của bạn đang mở hoặc đã được mở.",
-                ephemeral=True,
-                allowed_mentions=NO_MENTIONS,
-            )
-            return
-
-        async with self._opening:
-            guild, member = interaction.guild, interaction.user
-            if guild is None or not isinstance(member, discord.Member):
-                await interaction.response.send_message(
-                    UNAVAILABLE, ephemeral=True, allowed_mentions=NO_MENTIONS,
-                )
-                return
-            await interaction.response.defer(ephemeral=True, thinking=True)
-            recap = await self.cog.get_recap(self.guild_id, self.member_id)
-            if recap is None or self.is_finished():
-                await interaction.edit_original_response(
-                    content=UNAVAILABLE, allowed_mentions=NO_MENTIONS,
-                )
-                return
-
-            view = Wrapped2026View(
-                guild_id=self.guild_id,
-                member_id=self.member_id,
-                data_through=recap.data_through,
-                is_final=recap.is_final,
-                member=recap.member,
-            )
-            if view.has_pages:
-                self.cog.track_view(view)
-            view.message = await view.edit_current_page(interaction)
-            if view.message is None:
-                await interaction.edit_original_response(
-                    content=UNAVAILABLE, allowed_mentions=NO_MENTIONS,
-                )
-                return
-            await self.disable_button()
-            self.stop()
-
-    async def disable_button(self) -> None:
-        self.open_recap.disabled = True
-        if self.message is not None:
-            try:
-                await self.message.edit(view=self)
-            except discord.HTTPException:
-                logger.debug("Could not disable Wrapped launcher for guild %s", self.guild_id)
-
-    async def on_timeout(self) -> None:
-        await self.disable_button()
-
-
 class Wrapped2026(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
-        self._views: WeakSet[discord.ui.View] = WeakSet()
-
-    def track_view(self, view: discord.ui.View) -> None:
-        self._views.add(view)
+        self._views: WeakSet[Wrapped2026View] = WeakSet()
+        self._unloading = False
 
     def cog_unload(self) -> None:
+        self._unloading = True
         for view in list(self._views):
             view.stop()
         self._views.clear()
@@ -184,19 +106,28 @@ class Wrapped2026(commands.Cog):
             return None
 
     @commands.command(
-        name="wrapped_2026", help="Xem bản tổng kết chat 2026 riêng của bạn.",
+        name="wrapped_2026", help="Chia sẻ bản tổng kết chat 2026 của bạn trong kênh này.",
         ignore_extra=False,
     )
     @commands.guild_only()
     @commands.cooldown(1, 10, commands.BucketType.member)
     async def wrapped_2026(self, ctx: commands.Context) -> None:
-        view = WrappedLauncher(self, ctx.guild.id, ctx.author.id)
-        self.track_view(view)
-        view.message = await ctx.send(
-            "Bấm nút để xem bản tổng kết chat 2026 của bạn.",
-            view=view,
-            allowed_mentions=NO_MENTIONS,
+        recap = await self.get_recap(ctx.guild.id, ctx.author.id)
+        if recap is None or self._unloading:
+            await ctx.send(UNAVAILABLE, allowed_mentions=NO_MENTIONS)
+            return
+
+        view = Wrapped2026View(
+            guild_id=ctx.guild.id,
+            member_id=ctx.author.id,
+            data_through=recap.data_through,
+            is_final=recap.is_final,
+            member=recap.member,
         )
+        self._views.add(view)
+        view.message = await view.send_current_page(ctx)
+        if view.message is None:
+            await ctx.send(UNAVAILABLE, allowed_mentions=NO_MENTIONS)
 
     @wrapped_2026.error
     async def wrapped_error(self, ctx: commands.Context, error: commands.CommandError) -> None:

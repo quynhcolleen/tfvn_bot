@@ -374,10 +374,11 @@ persistent Crocodile Dentist lives in `cogs.minigames.crocodile_dentist.crocodil
 
 | Command | Access | Description |
 | --- | --- | --- |
-| `wrapped_2026` | Everyone (guild) | Opens a private 2026 chat recap for the requesting member in the current server |
+| `wrapped_2026` | Everyone (guild) | Posts the requesting member's 2026 chat recap in the current channel |
 
-Use the configured prefix, for example `!tfd wrapped_2026`. Click **Xem Wrapped
-2026**, then use **Trước** and **Sau** to browse the thirteen portrait PNG cards.
+Use the configured prefix, for example `!tfd wrapped_2026`. The first card
+appears in the channel immediately. The requester can use **Trước** and **Sau**
+to browse the thirteen portrait PNG cards.
 They include message totals, first and most recent active dates, longest streak,
 monthly and weekday charts, busiest hour, busiest date, up to three eligible
 channels, up to three longest sent messages by character count, and the total
@@ -390,11 +391,11 @@ and shows that data is unavailable when the snapshot lacks an image count.
 **Emoji dùng nhiều nhất** ranks up to three emoji by how often you sent them.
 **Bạn hay trò chuyện với ai** shows current members you replied to most often.
 The recap shows the page as text if image rendering fails or the bot lacks
-**Attach Files** in the channel.
+**Embed Links** or **Attach Files** in the channel.
 
-The neutral launcher appears in the channel. Only the requester can open and
-see the recap. Controls expire after three minutes of inactivity. Run the
-command again to open the latest publication.
+Everyone who can see the channel sees the current page. Only the requester
+can change the page. Controls expire after three minutes of inactivity, and
+the last card stays visible. Run the command again to post the latest recap.
 
 December previews are updated at 07:00 Vietnam time using data through the
 previous day. The final includes December 31 and stays available after

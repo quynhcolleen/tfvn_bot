@@ -14,7 +14,8 @@ from cogs.wrapped_up._wrapped_2026_data import (
     LEGACY_PUBLICATION_COLLECTION,
     MEMBER_COLLECTION,
 )
-from cogs.wrapped_up.wrapped_2026 import UNAVAILABLE, Wrapped2026, WrappedLauncher, read_recap, setup
+from cogs.wrapped_up._wrapped_2026_ui import Wrapped2026View
+from cogs.wrapped_up.wrapped_2026 import UNAVAILABLE, Wrapped2026, read_recap, setup
 from scripts.build_wrapped_2026 import build_batch
 
 
@@ -60,8 +61,10 @@ def interaction(user_id=MEMBER_ID, guild_id=GUILD_ID):
     user = Mock(spec=discord.Member, id=user_id, display_name="Thành viên")
     return SimpleNamespace(
         guild=SimpleNamespace(id=guild_id), guild_id=guild_id, user=user,
-        app_permissions=discord.Permissions(attach_files=True),
-        response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+        app_permissions=discord.Permissions(attach_files=True, embed_links=True),
+        response=SimpleNamespace(
+            defer=AsyncMock(), send_message=AsyncMock(), is_done=Mock(return_value=False),
+        ),
         edit_original_response=AsyncMock(),
     )
 
@@ -137,68 +140,76 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.bot.close()
 
-    async def launcher(self):
+    async def command_context(self):
+        channel = SimpleNamespace(
+            type=discord.ChannelType.text,
+            permissions_for=Mock(return_value=discord.Permissions(attach_files=True, embed_links=True)),
+        )
         message = SimpleNamespace(
             _state=self.bot._connection, content="!tfd wrapped_2026",
-            guild=SimpleNamespace(id=GUILD_ID), author=SimpleNamespace(id=MEMBER_ID),
+            guild=SimpleNamespace(id=GUILD_ID, me=self.bot.user),
+            author=Mock(spec=discord.Member, id=MEMBER_ID, display_name="Thành viên"),
+            channel=channel,
             created_at=discord.utils.utcnow(), edited_at=None, attachments=[],
         )
         context = await self.bot.get_context(message)
         self.assertEqual(context.command.name, "wrapped_2026")
         context.send = AsyncMock(return_value=SimpleNamespace(edit=AsyncMock()))
         context.command.reset_cooldown(context)
-        await context.command.invoke(context)
-        self.bot.db[MEMBER_COLLECTION].find_one.assert_not_called()
-        context.send.assert_awaited_once()
-        self.assertNotIn("embed", context.send.await_args.kwargs)
-        self.assertNotIn("attachments", context.send.await_args.kwargs)
-        launcher = context.send.await_args.kwargs["view"]
-        self.assertIsInstance(launcher, WrappedLauncher)
-        return launcher
+        return context
 
-    async def test_launcher_and_private_snapshot_for_requester_only(self):
-        launcher = await self.launcher()
+    async def test_command_posts_public_card_with_requester_only_navigation(self):
+        context = await self.command_context()
+        await context.command.invoke(context)
+
+        context.send.assert_awaited_once()
+        result = context.send.await_args.kwargs
+        self.assertNotIn("ephemeral", result)
+        self.assertEqual(result["embed"].image.url, "attachment://wrapped-2026-1.png")
+        self.assertIn("Thành viên · Tổng quan", result["file"].description)
+        self.assertIn("1 tin nhắn", result["file"].description)
+        view = result["view"]
+        self.assertIsInstance(view, Wrapped2026View)
+        self.assertIs(view.message, context.send.return_value)
+        self.assertEqual(
+            self.bot.db[MEMBER_COLLECTION].find_one.call_args.args[0],
+            {"guild_id": GUILD_ID, "run_id": "active-run", "member_id": MEMBER_ID},
+        )
+
         outsider = interaction(user_id=MEMBER_ID + 1)
-        self.assertFalse(await launcher.interaction_check(outsider))
+        self.assertFalse(await view.interaction_check(outsider))
         self.assertTrue(outsider.response.send_message.await_args.kwargs["ephemeral"])
-        self.assertFalse(await launcher.interaction_check(interaction(guild_id=GUILD_ID + 1)))
-        self.bot.db[MEMBER_COLLECTION].find_one.assert_not_called()
+        self.assertFalse(await view.interaction_check(interaction(guild_id=GUILD_ID + 1)))
+        outsider.edit_original_response.assert_not_awaited()
 
         owner = interaction()
-        self.assertTrue(await launcher.interaction_check(owner))
-        await launcher.open_recap.callback(owner)
-        owner.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
-        private = owner.edit_original_response.await_args.kwargs
-        self.assertEqual(private["embed"].image.url, "attachment://wrapped-2026-1.png")
-        self.assertIn("1 tin nhắn", private["attachments"][0].description)
-        view = private["view"]
+        self.assertTrue(await view.interaction_check(owner))
+        await view.next_button.callback(owner)
+        owner.response.defer.assert_awaited_once_with()
+        edit = owner.edit_original_response.await_args.kwargs
+        self.assertEqual(edit["embed"].image.url, "attachment://wrapped-2026-2.png")
         self.assertIs(view.message, owner.edit_original_response.return_value)
-        self.assertTrue(launcher.open_recap.disabled)
-        self.assertNotIn("embed", launcher.message.edit.await_args.kwargs)
+        context.send.assert_awaited_once()
         self.cog.cog_unload()
         self.assertTrue(view.is_finished())
 
-    async def test_zero_report_and_database_error_are_private(self):
-        launcher = await self.launcher()
-        owner = interaction()
+    async def test_zero_report_and_database_error_are_posted_in_channel(self):
+        context = await self.command_context()
         self.bot.db[MEMBER_COLLECTION].find_one.side_effect = AutoReconnect("connection details")
         with self.assertLogs("cogs.wrapped_up.wrapped_2026", level="WARNING") as logs:
-            await launcher.open_recap.callback(owner)
+            await context.command.invoke(context)
         self.assertNotIn("connection details", "".join(logs.output))
-        self.assertEqual(owner.edit_original_response.await_args.kwargs["content"], UNAVAILABLE)
-        self.assertFalse(launcher.open_recap.disabled)
+        self.assertEqual(context.send.await_args.args, (UNAVAILABLE,))
 
         self.bot.db = database(publication(), None)
-        owner = interaction()
-        await launcher.open_recap.callback(owner)
-        owner.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
-        private = owner.edit_original_response.await_args.kwargs
-        self.assertIn("Chưa ghi nhận", private["attachments"][0].description)
-        self.assertIsNone(private["view"])
+        context = await self.command_context()
+        await context.command.invoke(context)
+        result = context.send.await_args.kwargs
+        self.assertIn("Chưa ghi nhận", result["file"].description)
+        self.assertIsNone(result.get("view"))
 
     async def test_unload_while_reading_prevents_new_paginator(self):
-        launcher = await self.launcher()
-        owner = interaction()
+        context = await self.command_context()
         started = asyncio.Event()
         released = asyncio.Event()
 
@@ -208,16 +219,16 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
             return read_recap(self.bot.db, GUILD_ID, MEMBER_ID)
 
         with patch.object(Wrapped2026, "get_recap", side_effect=paused_read):
-            opening = asyncio.create_task(launcher.open_recap.callback(owner))
+            opening = asyncio.create_task(context.command.invoke(context))
             await started.wait()
             self.cog.cog_unload()
             released.set()
             await opening
-        self.assertEqual(owner.edit_original_response.await_args.kwargs["content"], UNAVAILABLE)
+        context.send.assert_awaited_once()
+        self.assertEqual(context.send.await_args.args, (UNAVAILABLE,))
 
     async def test_unload_while_rendering_prevents_new_paginator(self):
-        launcher = await self.launcher()
-        owner = interaction()
+        context = await self.command_context()
         started = asyncio.Event()
         released = asyncio.Event()
 
@@ -227,12 +238,11 @@ class TestWrappedCommand(unittest.IsolatedAsyncioTestCase):
             return renderer(**kwargs)
 
         with patch("cogs.wrapped_up._wrapped_2026_ui.to_thread", side_effect=paused_render):
-            opening = asyncio.create_task(launcher.open_recap.callback(owner))
+            opening = asyncio.create_task(context.command.invoke(context))
             await started.wait()
             self.cog.cog_unload()
             released.set()
             await opening
-        owner.edit_original_response.assert_awaited_once()
-        private = owner.edit_original_response.await_args.kwargs
-        self.assertEqual(private["content"], UNAVAILABLE)
-        self.assertNotIn("attachments", private)
+        context.send.assert_awaited_once()
+        self.assertEqual(context.send.await_args.args, (UNAVAILABLE,))
+        self.assertNotIn("file", context.send.await_args.kwargs)

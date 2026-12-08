@@ -57,7 +57,7 @@ def make_interaction(guild: MagicMock, member: MagicMock) -> SimpleNamespace:
         guild=guild,
         guild_id=guild.id,
         user=member,
-        app_permissions=discord.Permissions(attach_files=True),
+        app_permissions=discord.Permissions(attach_files=True, embed_links=True),
         response=SimpleNamespace(
             defer=defer,
             send_message=AsyncMock(),
@@ -96,6 +96,14 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
         view = Wrapped2026View(**(settings | overrides))
         self.addCleanup(view.stop)
         return view
+
+    def make_context(self, *, attach_files: bool = True, embed_links: bool = True):
+        return SimpleNamespace(
+            guild=self.guild,
+            author=self.member,
+            bot_permissions=discord.Permissions(attach_files=attach_files, embed_links=embed_links),
+            send=AsyncMock(),
+        )
 
     def make_channel(
         self, *, public: bool = True, visible: bool = True, read_history: bool = True,
@@ -155,6 +163,60 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(detail, embed.description)
             if index < len(PAGE_TITLES) - 1:
                 await self.view.next_button.callback(make_interaction(self.guild, self.member))
+
+    async def test_first_card_posts_directly_in_the_channel(self) -> None:
+        ctx = self.make_context()
+        self.assertIs(await self.view.send_current_page(ctx), ctx.send.return_value)
+        ctx.send.assert_awaited_once()
+        posted = ctx.send.await_args.kwargs
+        self.assertNotIn("ephemeral", posted)
+        self.assertIs(posted["view"], self.view)
+        self.assertEqual(posted["embed"].image.url, "attachment://wrapped-2026-1.png")
+        self.assertIn("1.235 tin nhắn", posted["file"].description)
+        self.assertEqual(posted["allowed_mentions"].to_dict(), {"parse": []})
+
+    async def test_public_embed_fallback_identifies_the_member(self) -> None:
+        ctx = self.make_context(attach_files=False)
+        await self.view.send_current_page(ctx)
+        self.render.assert_not_called()
+        posted = ctx.send.await_args.kwargs
+        self.assertEqual(posted["embed"].author.name, self.member.display_name)
+        self.assertIn("**1.235** tin nhắn", posted["embed"].description)
+        self.assertIs(posted["view"], self.view)
+        self.assertNotIn("file", posted)
+
+    async def test_public_plain_text_fallback_keeps_navigation(self) -> None:
+        ctx = self.make_context(embed_links=False)
+        await self.view.send_current_page(ctx)
+        self.render.assert_not_called()
+        posted = ctx.send.await_args.kwargs
+        self.assertIn("Thành viên · Tổng quan", posted["content"])
+        self.assertIs(posted["view"], self.view)
+        self.assertNotIn("embed", posted)
+        self.assertNotIn("file", posted)
+
+        interaction = make_interaction(self.guild, self.member)
+        interaction.app_permissions = discord.Permissions.none()
+        await self.view.next_button.callback(interaction)
+        edited = interaction.edit_original_response.await_args.kwargs
+        self.assertIn(PAGE_TITLES[1], edited["content"])
+        self.assertIsNone(edited["embed"])
+        self.assertEqual(edited["attachments"], [])
+        self.assertIs(edited["view"], self.view)
+
+    async def test_stopped_view_does_not_publish_a_card(self) -> None:
+        def render_then_stop(*args, **kwargs):
+            self.view.stop()
+            return b"\x89PNG\r\n\x1a\n"
+
+        self.render.side_effect = render_then_stop
+        ctx = self.make_context()
+        self.assertIsNone(await self.view.send_current_page(ctx))
+        ctx.send.assert_not_awaited()
+
+        self.render.reset_mock()
+        self.assertIsNone(await self.view.send_current_page(ctx))
+        self.render.assert_not_called()
 
     async def test_navigation_stays_in_bounds_and_edits_same_message(self) -> None:
         self.assertTrue(self.view.previous_button.disabled)
@@ -379,7 +441,7 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
 
     async def test_text_fallback_clears_previous_attachment(self) -> None:
         interaction = make_interaction(self.guild, self.member)
-        interaction.app_permissions = discord.Permissions.none()
+        interaction.app_permissions = discord.Permissions(embed_links=True)
         await self.view.next_button.callback(interaction)
         self.render.assert_not_called()
         edit = interaction.edit_original_response.await_args.kwargs

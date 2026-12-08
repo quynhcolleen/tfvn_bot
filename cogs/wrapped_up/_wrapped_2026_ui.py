@@ -1,13 +1,14 @@
 import asyncio
 from asyncio import to_thread
 from calendar import monthrange
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import date
 from io import BytesIO
 import logging
 from typing import Any
 
 import discord
+from discord.ext import commands
 
 from cogs.wrapped_up._wrapped_2026_card import render_wrapped_card
 from cogs.wrapped_up._wrapped_2026_data import emoji_display_label, format_message_share
@@ -170,7 +171,7 @@ def _visible_reply_partners(
 
 
 class Wrapped2026View(discord.ui.View):
-    """Page through one member's published recap in a private Discord response."""
+    """Page through one member's recap on a shared channel message."""
 
     def __init__(
         self,
@@ -212,6 +213,7 @@ class Wrapped2026View(discord.ui.View):
             description=description,
             color=PAGE_COLORS[self.page],
         )
+        embed.set_author(name=member.display_name)
         status = "Bản tổng kết" if self.is_final else "Bản xem trước"
         page_count = len(PAGE_TITLES) if self.has_pages else 1
         cutoff = _display_date(self.data_through)
@@ -220,14 +222,40 @@ class Wrapped2026View(discord.ui.View):
         )
         return embed
 
-    async def edit_current_page(
-        self, interaction: discord.Interaction,
-    ) -> discord.InteractionMessage | None:
-        """Replace the private card attachment, or display the text recap."""
-        guild, member = interaction.guild, interaction.user
+    async def send_current_page(self, ctx: commands.Context) -> discord.Message | None:
+        """Post the first recap page in the invoking channel."""
+        return await self._deliver_page(ctx.guild, ctx.author, ctx.bot_permissions, ctx.send)
+
+    async def edit_current_page(self, interaction: discord.Interaction) -> discord.Message | None:
+        """Update the existing channel message with the selected recap page."""
+        async def edit(*, content=None, embed=None, file=None, **kwargs) -> discord.Message:
+            return await interaction.edit_original_response(
+                content=content, embed=embed, attachments=[file] if file is not None else [],
+                **kwargs,
+            )
+
+        return await self._deliver_page(
+            interaction.guild, interaction.user, interaction.app_permissions, edit,
+        )
+
+    async def _deliver_page(
+        self,
+        guild: discord.Guild | None,
+        member: discord.Member | discord.User,
+        permissions: discord.Permissions,
+        deliver: Callable[..., Awaitable[discord.Message]],
+    ) -> discord.Message | None:
+        if self.is_finished():
+            return None
         embed = self.current_embed(guild, member)
+        view = self if self.has_pages else None
+        if not permissions.embed_links:
+            name = discord.utils.escape_mentions(discord.utils.escape_markdown(member.display_name))
+            content = f"**{name} · {embed.title}**\n{embed.description}\n{embed.footer.text}"
+            return await deliver(content=content, view=view, allowed_mentions=NO_MENTIONS)
+
         png = None
-        if interaction.app_permissions.attach_files:
+        if permissions.attach_files:
             channels = (
                 _visible_channels(self.stats["top_channels"], guild, member)
                 if self.page == 7 and self.stats is not None else []
@@ -253,7 +281,6 @@ class Wrapped2026View(discord.ui.View):
 
         if self.is_finished():
             return None
-        view = self if self.has_pages else None
         if png:
             filename = f"wrapped-2026-{self.page + 1}.png"
             description = self._card_links(guild, member)
@@ -261,21 +288,19 @@ class Wrapped2026View(discord.ui.View):
             card.set_image(url=f"attachment://{filename}")
             alt = discord.utils.remove_markdown(embed.description or "", ignore_links=False)
             alt = "\n".join(line.rstrip(" ·") for line in alt.splitlines())
-            alt = f"{embed.title}\n{alt}\n{embed.footer.text}"[:1024]
+            alt = f"{member.display_name} · {embed.title}\n{alt}\n{embed.footer.text}"[:1024]
             with BytesIO(png) as image:
                 file = discord.File(image, filename=filename, description=alt)
                 try:
-                    return await interaction.edit_original_response(
-                        embed=card, attachments=[file], view=view, allowed_mentions=NO_MENTIONS,
+                    return await deliver(
+                        embed=card, file=file, view=view, allowed_mentions=NO_MENTIONS,
                     )
                 except discord.Forbidden:
                     logger.debug("Could not attach Wrapped page %s; using text", self.page + 1)
                 finally:
                     file.close()
 
-        return await interaction.edit_original_response(
-            embed=embed, attachments=[], view=view, allowed_mentions=NO_MENTIONS,
-        )
+        return await deliver(embed=embed, view=view, allowed_mentions=NO_MENTIONS)
 
     def _card_links(
         self, guild: discord.Guild | None, member: discord.Member | discord.User,

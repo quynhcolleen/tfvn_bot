@@ -708,7 +708,7 @@ HELP_TOPICS = (
             HelpSection(
                 name="Tổng kết 2026",
                 entries=(
-                    _entry("wrapped_2026", "Mở bản tổng kết chat 2026 riêng của bạn."),
+                    _entry("wrapped_2026", "Chia sẻ bản tổng kết chat 2026 của bạn trong kênh."),
                 ),
             ),
             HelpSection(

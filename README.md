@@ -354,11 +354,12 @@ replies.
 
 ### Wrapped 2026
 
-`wrapped_2026` opens a private chat recap with thirteen portrait PNG cards from a
-public button in the current server. With `COMMAND_PREFIX="!tfd "`, members type
-`!tfd wrapped_2026`. The bot renders the cards with bundled fonts. Grant the bot
-**Attach Files** in the command channel to show the cards. The recap displays as
-text if rendering fails or the permission is unavailable. The
+`wrapped_2026` posts the first of thirteen portrait PNG cards directly in the
+current channel. With `COMMAND_PREFIX="!tfd "`, members type `!tfd wrapped_2026`.
+Anyone who can see that channel can read the current card. The requester uses
+**Trước** and **Sau** to change the page for everyone. Grant the bot **Embed
+Links** and **Attach Files** to show the PNG cards. The recap uses text if
+rendering fails or either permission is unavailable. The
 `wrapped_2026_members` collection in the MongoDB database configured by `DB_NAME`
 holds member recaps and each guild's active publication. The data lake supplies
 the aggregate rows.
@@ -522,9 +523,10 @@ publisher supplies a `run_id` only for scheduled batches.
 }
 ```
 
-Open Wrapped as the test member and confirm with a second account that the
-cards are private. Use **Trước** and **Sau** to check that each new card replaces
-the previous one in the same message. **Tin nhắn dài nhất** shows the dates and
+Run Wrapped as the test member and confirm with a second account that both
+accounts can see the card and only the requester can change it. Use **Trước**
+and **Sau** to verify that each new card replaces the previous one in the same
+message. **Tin nhắn dài nhất** shows the dates and
 counts for these synthetic entries. Original message links appear for public,
 non-NSFW text channels where the member has View Channel and Read Message
 History. The sample also supplies counts for images, replies, and emoji.

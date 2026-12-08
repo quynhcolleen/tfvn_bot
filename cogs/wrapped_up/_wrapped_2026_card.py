@@ -1,4 +1,4 @@
-"""Render the private Wrapped 2026 pages as original portrait cards."""
+"""Render the Wrapped 2026 pages as original portrait cards."""
 
 from calendar import monthrange
 from collections.abc import Mapping, Sequence
