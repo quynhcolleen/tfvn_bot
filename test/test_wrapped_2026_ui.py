@@ -12,6 +12,7 @@ from cogs.wrapped_up._wrapped_2026_ui import PAGE_TITLES, Wrapped2026View
 GUILD_ID = 100
 MEMBER_ID = 200
 CHANNEL_ID = 42
+PARTNER_ID = 501
 STATS = {
     "member_id": MEMBER_ID,
     "message_count": 1235,
@@ -24,6 +25,14 @@ STATS = {
     "busiest_hour": 23,
     "peak_date": "2026-02-20",
     "peak_count": 125,
+    "photo_count": 1406,
+    "reply_count": 238,
+    "top_emojis": [
+        {"emoji": "❤️", "count": 42},
+        {"emoji": "<a:wave:123456789012345678>", "count": 24},
+        {"emoji": "🔥", "count": 13},
+    ],
+    "top_reply_partners": [{"member_id": PARTNER_ID, "count": 27}],
     "top_channels": [{"channel_id": CHANNEL_ID, "count": 900}],
     "longest_messages": [
         {
@@ -111,8 +120,15 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
         interaction.edit_original_response.assert_not_awaited()
 
+    def make_partner(self, **overrides: object) -> MagicMock:
+        settings = {
+            "id": PARTNER_ID, "display_name": "Bạn An", "bot": False, "guild": self.guild,
+        }
+        return MagicMock(spec=discord.Member, **(settings | overrides))
+
     async def test_all_screens_present_the_assigned_stats(self) -> None:
         self.guild.get_channel.return_value = self.make_channel()
+        self.guild.get_member.return_value = self.make_partner()
         expected_details = (
             ("**1.235** tin nhắn", "**29** ngày"),
             ("02/01/2026", "06/12/2026"),
@@ -123,12 +139,17 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
             ("20/02/2026", "125 tin nhắn"),
             ("#tro-chuyen", "900 tin nhắn"),
             ("1.999 ký tự", "04/12/2026", "1.550 ký tự", "1.220 ký tự"),
+            ("**1.406** ảnh đã gửi",),
+            ("**238** tin nhắn trả lời", "**19,3%** tổng số tin nhắn"),
+            ("❤️ · **42** lần", ":wave: · **24** lần", "🔥 · **13** lần"),
+            ("**Bạn An** · 27 lượt trả lời",),
         )
-        for index, details in enumerate(expected_details):
+        for index, (title, details) in enumerate(zip(PAGE_TITLES, expected_details, strict=True)):
             embed = self.view.current_embed(self.guild, self.member)
-            self.assertEqual(embed.title, PAGE_TITLES[index])
+            self.assertEqual(embed.title, title)
             self.assertIn(
-                f"Bản xem trước · Đến hết 06/12/2026 · {index + 1}/9", embed.footer.text
+                f"Bản xem trước · Đến hết 06/12/2026 · {index + 1}/{len(PAGE_TITLES)}",
+                embed.footer.text,
             )
             for detail in details:
                 self.assertIn(detail, embed.description)
@@ -159,15 +180,16 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.render.call_args.kwargs["page"], 1)
         self.assertFalse(self.view.previous_button.disabled)
 
-        for _ in range(7):
+        last_page = len(PAGE_TITLES) - 1
+        for _ in range(last_page - 1):
             await self.view.next_button.callback(make_interaction(self.guild, self.member))
-        self.assertEqual(self.view.page, 8)
+        self.assertEqual(self.view.page, last_page)
         self.assertTrue(self.view.next_button.disabled)
         await self.view.next_button.callback(make_interaction(self.guild, self.member))
-        self.assertEqual(self.view.page, 8)
+        self.assertEqual(self.view.page, last_page)
 
         await self.view.previous_button.callback(make_interaction(self.guild, self.member))
-        self.assertEqual(self.view.page, 7)
+        self.assertEqual(self.view.page, last_page - 1)
         self.assertFalse(self.view.next_button.disabled)
 
     async def test_empty_report_has_one_page_and_no_buttons(self) -> None:
@@ -282,6 +304,78 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
         interaction = make_interaction(self.guild, self.member)
         await self.view.edit_current_page(interaction)
         self.assertIsNone(interaction.edit_original_response.await_args.kwargs["embed"].description)
+
+    async def test_photo_page_shows_count_and_has_no_message_links(self) -> None:
+        self.view.page = 9
+        self.guild.get_channel.return_value = self.make_channel()
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.edit_current_page(interaction)
+        edit = interaction.edit_original_response.await_args.kwargs
+        self.assertIsNone(edit["embed"].description)
+        photo_card = edit["attachments"][0]
+        self.assertEqual(photo_card.filename, "wrapped-2026-10.png")
+        self.assertIn("1.406 ảnh đã gửi", photo_card.description)
+        self.assertEqual(self.render.call_args.kwargs["stats"]["photo_count"], 1406)
+
+    async def test_photo_page_distinguishes_zero_from_missing_data(self) -> None:
+        legacy_stats = {key: value for key, value in STATS.items() if key != "photo_count"}
+        for stats, expected in (
+            (STATS | {"photo_count": 0}, "**0** ảnh đã gửi"),
+            (legacy_stats, "Chưa có dữ liệu ảnh đã gửi trong kỳ thống kê."),
+        ):
+            with self.subTest(expected=expected):
+                view = self.make_view(member=stats)
+                view.page = 9
+                embed = view.current_embed(self.guild, self.member)
+                self.assertEqual(embed.title, "Ảnh đã gửi")
+                self.assertEqual(embed.description, expected)
+
+    async def test_conversation_pages_distinguish_empty_data_from_missing_fields(self) -> None:
+        for page, field, empty, expected, unavailable in (
+            (10, "reply_count", 0, "**0** tin nhắn trả lời · **0%**", "dữ liệu tin nhắn trả lời"),
+            (11, "top_emojis", [], "Bạn chưa gửi emoji nào", "dữ liệu emoji"),
+            (12, "top_reply_partners", [], "Chưa có lượt trả lời", "dữ liệu thành viên"),
+        ):
+            with self.subTest(field=field):
+                view = self.make_view(member=STATS | {field: empty})
+                view.page = page
+                self.assertIn(expected, view.current_embed(self.guild, self.member).description)
+                legacy_stats = {key: value for key, value in STATS.items() if key != field}
+                view = self.make_view(member=legacy_stats)
+                view.page = page
+                self.assertIn(unavailable, view.current_embed(self.guild, self.member).description)
+
+    async def test_partner_card_shows_current_non_bot_members_and_escapes_names(self) -> None:
+        self.view.page = 12
+        name = "Bạn *An* @everyone"
+        self.guild.get_member.return_value = self.make_partner(display_name=name)
+        partner_text = self.view.current_embed(self.guild, self.member).description
+        self.assertIn(r"Bạn \*An\*", partner_text)
+        self.assertIn("@\u200beveryone", partner_text)
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.edit_current_page(interaction)
+        self.assertEqual(self.render.call_args.kwargs["partners"], [(name, 27)])
+        edit = interaction.edit_original_response.await_args.kwargs
+        self.assertIn("27 lượt trả lời", edit["attachments"][0].description)
+        self.assertEqual(edit["allowed_mentions"].to_dict(), {"parse": []})
+
+        other_guild = SimpleNamespace(id=GUILD_ID + 1)
+        for partner in (None, self.make_partner(bot=True), self.make_partner(guild=other_guild)):
+            with self.subTest(partner=partner):
+                self.guild.get_member.return_value = partner
+                await self.view.edit_current_page(make_interaction(self.guild, self.member))
+                self.assertEqual(self.render.call_args.kwargs["partners"], [])
+                self.assertIn(
+                    "Chưa có lượt trả lời",
+                    self.view.current_embed(self.guild, self.member).description,
+                )
+
+        self_only = STATS | {"top_reply_partners": [{"member_id": MEMBER_ID, "count": 8}]}
+        view = self.make_view(member=self_only)
+        view.page = 12
+        self.guild.get_member.reset_mock()
+        self.assertIn("Chưa có lượt trả lời", view.current_embed(self.guild, self.member).description)
+        self.guild.get_member.assert_not_called()
 
     async def test_text_fallback_clears_previous_attachment(self) -> None:
         interaction = make_interaction(self.guild, self.member)

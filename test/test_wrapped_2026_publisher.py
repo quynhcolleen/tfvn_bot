@@ -97,6 +97,52 @@ class TestWrappedBatchValidation(unittest.TestCase):
         publish.assert_not_called()
         self.assertIn("Validated through 2026-12-07 (1 member rows)", output.getvalue())
 
+    def test_photo_count_may_be_missing_zero_or_greater_than_message_count(self) -> None:
+        payload = sample_batch()
+        self.assertNotIn("photo_count", validate_batch(payload).members[0])
+        for count in (0, 8):
+            with self.subTest(count=count):
+                payload["members"][0]["photo_count"] = count
+                self.assertEqual(validate_batch(payload).members[0]["photo_count"], count)
+
+    def test_photo_count_rejects_invalid_totals(self) -> None:
+        for count in (-1, True, 1.5, "3", 2**63):
+            with self.subTest(count=count):
+                payload = sample_batch()
+                payload["members"][0]["photo_count"] = count
+                with self.assertRaisesRegex(ValueError, "Invalid count"):
+                    validate_batch(payload)
+
+    def test_conversation_aggregates_accept_zero_valid_emoji_and_partner_ids(self) -> None:
+        payload = sample_batch()
+        member = payload["members"][0]
+        member.update(reply_count=0, top_emojis=[], top_reply_partners=[])
+        self.assertEqual(validate_batch(payload).members[0], member)
+
+        member.update(
+            reply_count=2,
+            top_emojis=[{"emoji": "❤️", "count": 5}, {"emoji": "<a:wave_hi:100>", "count": 2}],
+            top_reply_partners=[{"member_id": 210, "count": 1}, {"member_id": 220, "count": 1}],
+        )
+        self.assertEqual(validate_batch(payload).members[0], member)
+
+    def test_conversation_aggregates_reject_invalid_replies_emoji_and_partners(self) -> None:
+        for change in (
+            {"reply_count": 4},
+            {"reply_count": True},
+            {"top_emojis": [{"emoji": "a message ❤️", "count": 1}]},
+            {"top_emojis": [{"emoji": "❤", "count": 1, "text": "message"}]},
+            {"top_emojis": [{"emoji": f"<:wave_hi:{2**63}>", "count": 1}]},
+            {"top_emojis": [{"emoji": "❤️", "count": 1}] * 2},
+            {"top_reply_partners": [{"member_id": 200, "count": 1}]},
+            {"reply_count": 1, "top_reply_partners": [{"member_id": 210, "count": 2}]},
+        ):
+            with self.subTest(change=change):
+                payload = sample_batch()
+                payload["members"][0].update(change)
+                with self.assertRaises(ValueError):
+                    validate_batch(payload)
+
 
 class TestWrappedPublication(unittest.TestCase):
     def setUp(self) -> None:

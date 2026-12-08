@@ -79,6 +79,9 @@ class TestWrappedReads(unittest.TestCase):
         )
         self.assertNotIn("content", db[MEMBER_COLLECTION].find_one.call_args.args[1])
         self.assertEqual(db[MEMBER_COLLECTION].find_one.call_args.args[1]["longest_messages"], 1)
+        self.assertEqual(db[MEMBER_COLLECTION].find_one.call_args.args[1]["photo_count"], 1)
+        for field in ("reply_count", "top_emojis", "top_reply_partners"):
+            self.assertEqual(db[MEMBER_COLLECTION].find_one.call_args.args[1][field], 1)
         self.assertEqual(db[MEMBER_COLLECTION].find_one.call_args_list[0].args[0], {"_id": GUILD_ID})
         db[LEGACY_PUBLICATION_COLLECTION].find_one.assert_not_called()
 

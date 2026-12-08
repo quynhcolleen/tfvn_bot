@@ -399,8 +399,12 @@ MongoDB collections are created lazily. Major groups are:
   readable. A test guild without a publication can read a standalone member
   row with its own `data_through` and an omitted `run_id`. The optional
   `longest_messages` aggregate stores message and channel IDs, character counts,
-  and Vietnam dates. Message text stays in the lake. The command reads on open
-  and keeps the selected recap in memory for navigation.
+  and Vietnam dates. The optional `photo_count` stores the image attachment
+  total when every qualifying message has known attachment data. Optional
+  `reply_count`, `top_emojis`, and `top_reply_partners` store reply and emoji
+  totals and rankings. The builder resolves reply targets within the same
+  guild and reporting period. Message text stays in the lake. The command reads
+  on open and keeps the selected recap in memory for navigation.
 - Cultivation audit: append-only `cultivation_events`; TC exchanges also write `transaction_logs`
 - Social state: `interactions`, `nsfw_settings`, `images`, `marriages`, `marriage_proposals`, `triggered_replies`, `interaction_streaks`. Pair streaks are unique per guild `(user_a, user_b)` with Vietnam calendar dates (UTC+7); a chain stays live if `last_active_date` is today or yesterday. A day counts when both members reply to each other that date (`pending_reply_date` and `pending_reply_ids` until both have replied) or both join the same non-AFK voice or stage channel. Credited days are kept on `active_dates` for the `streak @user` weekday board. Current counts of 3, 7, 30, 100, or 365 ping both members in the channel that credited the day, once per milestone per pair (`announced_milestones`; older rows treat every milestone at or below the stored streak as already noticed). `streak` lists every credited pair for the caller, including broken chains; `streak @user` shows one pair
 - Soft OTP issuances: `softotp_issuances` stores guild/member/challenge bindings for `tfotp1.<key-id>.<unix>.<code>` tokens. Lookup `_id` is a SHA-256 of guild, challenge, key ID, issue time, and code; the user ID stays out of the token. Verify authenticates only the active HMAC key and does not scan the guild. Unique `(guild_id, user_id, challenge)` prevents duplicate live codes per member

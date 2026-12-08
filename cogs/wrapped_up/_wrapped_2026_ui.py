@@ -10,6 +10,7 @@ from typing import Any
 import discord
 
 from cogs.wrapped_up._wrapped_2026_card import render_wrapped_card
+from cogs.wrapped_up._wrapped_2026_data import emoji_display_label, format_message_share
 
 
 logger = logging.getLogger(__name__)
@@ -26,11 +27,17 @@ PAGE_TITLES = (
     "Ngày sôi nổi nhất",
     "Kênh quen thuộc",
     "Tin nhắn dài nhất",
+    "Ảnh đã gửi",
+    "Bạn hay trả lời",
+    "Emoji dùng nhiều nhất",
+    "Bạn hay trò chuyện với ai",
 )
 PAGE_COLORS = (
     0xDD4462, 0xC44F80, 0xAA58A1, 0x8158BB,
-    0x5D65C2, 0x3376A8, 0x008483, 0x288758, 0xA56C1A,
+    0x5D65C2, 0x3376A8, 0x008483, 0x288758, 0xA56C1A, 0x4769B3,
+    0xB85574, 0x4D89A1, 0xB8694E,
 )
+REPLY_PARTNERS_PAGE = 12
 WEEKDAY_LABELS = (
     "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật",
 )
@@ -134,6 +141,34 @@ def _longest_messages(
     return "\n".join(lines) or "Chưa có dữ liệu độ dài tin nhắn trong kỳ thống kê."
 
 
+def _emoji_ranking(rows: Sequence[Mapping[str, Any]] | None) -> str:
+    if rows is None:
+        return "Chưa có dữ liệu emoji trong kỳ thống kê."
+    if not rows:
+        return "Bạn chưa gửi emoji nào trong kỳ thống kê."
+    return "\n".join(
+        f"{emoji_display_label(entry['emoji'])} · **{_number(entry['count'])}** lần"
+        for entry in rows
+    )
+
+
+def _visible_reply_partners(
+    rows: Sequence[Mapping[str, int]],
+    guild: discord.Guild | None,
+    member_id: int,
+) -> list[tuple[str, int]]:
+    if guild is None:
+        return []
+    partners = []
+    for entry in rows:
+        if entry["member_id"] == member_id:
+            continue
+        partner = guild.get_member(entry["member_id"])
+        if partner is not None and not partner.bot and partner.guild.id == guild.id:
+            partners.append((partner.display_name, entry["count"]))
+    return partners
+
+
 class Wrapped2026View(discord.ui.View):
     """Page through one member's published recap in a private Discord response."""
 
@@ -197,6 +232,10 @@ class Wrapped2026View(discord.ui.View):
                 _visible_channels(self.stats["top_channels"], guild, member)
                 if self.page == 7 and self.stats is not None else []
             )
+            partners = (
+                _visible_reply_partners(self.stats.get("top_reply_partners", ()), guild, self.member_id)
+                if self.page == REPLY_PARTNERS_PAGE and self.stats is not None else []
+            )
             try:
                 png = await to_thread(
                     render_wrapped_card,
@@ -207,6 +246,7 @@ class Wrapped2026View(discord.ui.View):
                     is_final=self.is_final,
                     display_name=member.display_name,
                     channels=channels,
+                    partners=partners,
                 )
             except Exception:
                 logger.exception("Could not render Wrapped page %s", self.page + 1)
@@ -240,7 +280,7 @@ class Wrapped2026View(discord.ui.View):
     def _card_links(
         self, guild: discord.Guild | None, member: discord.Member | discord.User,
     ) -> str | None:
-        if self.page != len(PAGE_TITLES) - 1 or self.stats is None:
+        if self.page != 8 or self.stats is None:
             return None
         links = []
         for rank, entry in enumerate(self.stats.get("longest_messages", ()), start=1):
@@ -281,8 +321,33 @@ class Wrapped2026View(discord.ui.View):
                 return f"Ngày **{peak_date}**, bạn đã gửi **{count} tin nhắn**."
             case 7:
                 return _channels(_visible_channels(stats["top_channels"], guild, member))
-            case _:
+            case 8:
                 return _longest_messages(stats.get("longest_messages", ()), guild, member)
+            case 9:
+                photos = stats.get("photo_count")
+                if photos is None:
+                    return "Chưa có dữ liệu ảnh đã gửi trong kỳ thống kê."
+                return f"**{_number(photos)}** ảnh đã gửi"
+            case 10:
+                replies = stats.get("reply_count")
+                if replies is None:
+                    return "Chưa có dữ liệu tin nhắn trả lời trong kỳ thống kê."
+                share = format_message_share(replies, stats["message_count"])
+                return f"**{_number(replies)}** tin nhắn trả lời · **{share}** tổng số tin nhắn"
+            case 11:
+                return _emoji_ranking(stats.get("top_emojis"))
+            case _:
+                rows = stats.get("top_reply_partners")
+                if rows is None:
+                    return "Chưa có dữ liệu thành viên được trả lời trong kỳ thống kê."
+                partners = _visible_reply_partners(rows, guild, self.member_id)
+                if not partners:
+                    return "Chưa có lượt trả lời thành viên phù hợp trong kỳ thống kê."
+                return "\n".join(
+                    f"**{discord.utils.escape_mentions(discord.utils.escape_markdown(name))}**"
+                    f" · {_number(count)} lượt trả lời"
+                    for name, count in partners
+                )
 
     def _monthly_chart(self, counts: Sequence[int]) -> str:
         cut_month = self.data_through.month

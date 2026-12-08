@@ -2,6 +2,9 @@
 
 from collections.abc import Mapping
 from datetime import date
+import re
+
+import emoji
 
 
 FIRST_DAY = date(2026, 1, 1)
@@ -13,7 +16,10 @@ MEMBER_FIELDS = frozenset({
     "last_active_date", "longest_streak_days", "monthly_counts", "weekday_counts",
     "busiest_hour", "peak_date", "peak_count", "top_channels",
 })
-OPTIONAL_MEMBER_FIELDS = frozenset({"longest_messages"})
+OPTIONAL_MEMBER_FIELDS = frozenset({
+    "longest_messages", "photo_count", "reply_count", "top_emojis", "top_reply_partners",
+})
+CUSTOM_EMOJI_PATTERN = re.compile(r"<a?:(?P<name>[A-Za-z0-9_]{2,32}):(?P<id>[1-9][0-9]{0,18})>")
 
 
 def parse_date(value: object) -> date:
@@ -30,6 +36,19 @@ def parse_date(value: object) -> date:
 
 def is_discord_id(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2**63
+
+
+def emoji_display_label(token: str) -> str:
+    """Use a readable shortcode for custom emoji on cards and in alt text."""
+    custom = CUSTOM_EMOJI_PATTERN.fullmatch(token)
+    return f":{custom['name']}:" if custom else token
+
+
+def format_message_share(count: int, total: int) -> str:
+    """Format a share with up to one decimal place in Vietnamese."""
+    tenths = (1000 * count + total // 2) // total if total else 0
+    whole, fraction = divmod(tenths, 10)
+    return f"{whole},{fraction}%" if fraction else f"{whole}%"
 
 
 def _count(value: object, minimum: int = 0) -> int:
@@ -93,6 +112,43 @@ def _validate_longest_messages(value: object, total: int, first: date, last: dat
         raise ValueError("Invalid longest message ranking")
 
 
+def _validate_emojis(value: object) -> None:
+    if not isinstance(value, list) or len(value) > 3:
+        raise ValueError("Invalid top emojis")
+    rank = []
+    tokens = set()
+    for entry in value:
+        if not isinstance(entry, Mapping) or set(entry) != {"emoji", "count"}:
+            raise ValueError("Invalid emoji entry")
+        token = entry["emoji"]
+        if not isinstance(token, str) or token in tokens:
+            raise ValueError("Invalid or repeated emoji")
+        custom = CUSTOM_EMOJI_PATTERN.fullmatch(token)
+        if not emoji.is_emoji(token) and not (custom and is_discord_id(int(custom["id"]))):
+            raise ValueError("Invalid emoji token")
+        tokens.add(token)
+        rank.append((-_count(entry["count"], minimum=1), token))
+    if rank != sorted(rank):
+        raise ValueError("Invalid emoji ranking")
+
+
+def _validate_reply_partners(value: object, member_id: int, replies: int) -> None:
+    if not isinstance(value, list) or len(value) > 3:
+        raise ValueError("Invalid top reply partners")
+    rank = []
+    ids = set()
+    for entry in value:
+        if not isinstance(entry, Mapping) or set(entry) != {"member_id", "count"}:
+            raise ValueError("Invalid reply partner entry")
+        partner_id = entry["member_id"]
+        if not is_discord_id(partner_id) or partner_id == member_id or partner_id in ids:
+            raise ValueError("Invalid or repeated reply partner")
+        ids.add(partner_id)
+        rank.append((-_count(entry["count"], minimum=1), partner_id))
+    if sum(-count for count, _ in rank) > replies or rank != sorted(rank):
+        raise ValueError("Invalid reply partner ranking")
+
+
 def validate_member(document: Mapping[str, object], data_through: date) -> None:
     """Reject unusable aggregate rows with ValueError."""
     if not MEMBER_FIELDS <= document.keys() or not is_discord_id(document["member_id"]):
@@ -119,3 +175,12 @@ def validate_member(document: Mapping[str, object], data_through: date) -> None:
     _validate_channels(document["top_channels"], total)
     if "longest_messages" in document:
         _validate_longest_messages(document["longest_messages"], total, first, last)
+    if "photo_count" in document:
+        _count(document["photo_count"])
+    replies = _count(document["reply_count"]) if "reply_count" in document else total
+    if replies > total:
+        raise ValueError("Reply count exceeds the message total")
+    if "top_emojis" in document:
+        _validate_emojis(document["top_emojis"])
+    if "top_reply_partners" in document:
+        _validate_reply_partners(document["top_reply_partners"], document["member_id"], replies)

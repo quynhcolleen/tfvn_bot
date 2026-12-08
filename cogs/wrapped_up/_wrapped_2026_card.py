@@ -8,11 +8,15 @@ from pathlib import Path
 from typing import Any
 from unicodedata import category, normalize
 
+import emoji
 from PIL import Image, ImageDraw, ImageFont
+
+from cogs.wrapped_up._wrapped_2026_data import emoji_display_label, format_message_share
 
 
 CARD_SIZE = (800, 1024)
 _FONT_PATH = Path(__file__).resolve().parents[2] / "fonts" / "NotoSans-Variable.ttf"
+_EMOJI_FONT_PATH = _FONT_PATH.with_name("NotoEmoji-Variable.ttf")
 _PALETTES = (
     ("#F7AAC2", "#C83966", "#FFACCA"),
     ("#FFC696", "#CF623C", "#FFBF84"),
@@ -23,6 +27,10 @@ _PALETTES = (
     ("#D7EB92", "#779945", "#DEF593"),
     ("#AEE3CB", "#508A79", "#A4F3C9"),
     ("#F9D47F", "#C88436", "#FFD97D"),
+    ("#A9D6FF", "#4769B3", "#A7DBFF"),
+    ("#FFBBD3", "#B85574", "#FFC6D9"),
+    ("#BAE9F4", "#4D89A1", "#B5EDFB"),
+    ("#FFD1A5", "#B8694E", "#FFD6B0"),
 )
 _WEEKDAYS = ("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
 _INK = "#211930"
@@ -184,7 +192,26 @@ class _Card:
             self.text(f"{index:02d}h", round(_LEFT + index * step), 766, size=20, color=_MUTED)
         self.text("24h", _RIGHT, 766, size=20, color=_MUTED, anchor="rt")
 
-    def ranking(self, rows: Sequence[tuple[str, str]], empty: str) -> None:
+    def _emoji_label(self, token: str, x: int, y: int) -> None:
+        label = emoji_display_label(token)
+        if label == token:
+            key = (52, "Emoji")
+            if key not in self._fonts:
+                self._fonts[key] = ImageFont.truetype(_EMOJI_FONT_PATH, size=key[0])
+            font = self._fonts[key]
+            base = token.replace("\ufe0e", "").replace("\ufe0f", "")
+            if font.layout_engine == ImageFont.Layout.RAQM or len(base) == 1:
+                glyph = font.getmask(token)
+                missing = font.getmask("\U0010ffff")
+                if glyph.getbbox() and bytes(glyph) != bytes(missing):
+                    self.draw.text((x, y), token, font=font, fill=_PAPER, anchor="lt")
+                    return
+            label = emoji.demojize(token)
+        self.text(label, x, y, size=46, weight="Black", width=_BODY_WIDTH - 86)
+
+    def ranking(
+        self, rows: Sequence[tuple[str, str]], empty: str, *, emoji_labels: bool = False,
+    ) -> None:
         if not rows:
             self.text(empty, _LEFT, 484, size=42, color=self.accent, weight="ExtraBold")
             return
@@ -193,7 +220,11 @@ class _Card:
             self.draw.rounded_rectangle((_LEFT, y, _LEFT + 58, y + 58), radius=16, fill=self.accent)
             self.text(f"{index:02d}", _LEFT + 29, y + 18, size=25, color=_INK,
                       weight="Black", anchor="mt", width=48)
-            self.text(label, _LEFT + 86, y + 2, size=46, weight="Black", width=_BODY_WIDTH - 86)
+            if emoji_labels:
+                self._emoji_label(label, _LEFT + 86, y + 2)
+            else:
+                self.text(label, _LEFT + 86, y + 2,
+                          size=46, weight="Black", width=_BODY_WIDTH - 86)
             self.text(detail, _LEFT + 86, y + 71, size=27, color=_MUTED, width=_BODY_WIDTH - 86)
             self.draw.line((_LEFT, y + 136, _RIGHT, y + 136), fill=_TRACK, width=2)
 
@@ -207,8 +238,9 @@ def render_wrapped_card(
     is_final: bool,
     display_name: str,
     channels: Sequence[tuple[str, int]],
+    partners: Sequence[tuple[str, int]] = (),
 ) -> bytes:
-    """Render one recap page using the published metrics and visible channel labels."""
+    """Render one recap page using metrics and Discord-verified labels."""
     card = _Card(page)
     card.chrome(
         page=page, pages=len(_PALETTES) if stats is not None else 1, title=title,
@@ -249,6 +281,36 @@ def render_wrapped_card(
                 rows = [(f"{_number(entry['character_count'])} ký tự", _date(entry["sent_date"]))
                         for entry in stats.get("longest_messages", ())]
                 card.ranking(rows, "Chưa có dữ liệu độ dài tin nhắn.")
+            case 9:
+                photo_count = stats.get("photo_count")
+                if photo_count is None:
+                    card.ranking((), "Chưa có dữ liệu ảnh đã gửi.")
+                else:
+                    card.hero(_number(photo_count), "Ảnh đính kèm")
+            case 10:
+                replies = stats.get("reply_count")
+                if replies is None:
+                    card.ranking((), "Chưa có dữ liệu tin nhắn trả lời.")
+                else:
+                    share = format_message_share(replies, stats["message_count"])
+                    card.hero(_number(replies), "Tin nhắn trả lời", f"{share} tổng số tin nhắn")
+            case 11:
+                entries = stats.get("top_emojis")
+                if entries is None:
+                    card.ranking((), "Chưa có dữ liệu emoji.")
+                else:
+                    rows = [(entry["emoji"], f"{_number(entry['count'])} lần") for entry in entries]
+                    card.ranking(rows, "Bạn chưa gửi emoji trong kỳ này.", emoji_labels=True)
+            case 12:
+                if "top_reply_partners" not in stats:
+                    empty = "Chưa có dữ liệu người bạn trả lời."
+                elif stats["top_reply_partners"]:
+                    empty = "Chưa có thành viên phù hợp để hiển thị."
+                else:
+                    empty = "Chưa ghi nhận lượt trả lời thành viên khác."
+                rows = [(_label(name, "Thành viên"), f"{_number(count)} lượt trả lời")
+                        for name, count in partners]
+                card.ranking(rows, empty)
 
     output = BytesIO()
     card.image.save(output, format="PNG", compress_level=4)

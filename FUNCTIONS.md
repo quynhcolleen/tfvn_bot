@@ -377,14 +377,20 @@ persistent Crocodile Dentist lives in `cogs.minigames.crocodile_dentist.crocodil
 | `wrapped_2026` | Everyone (guild) | Opens a private 2026 chat recap for the requesting member in the current server |
 
 Use the configured prefix, for example `!tfd wrapped_2026`. Click **Xem Wrapped
-2026**, then use **Trước** and **Sau** to browse the nine portrait PNG cards.
+2026**, then use **Trước** and **Sau** to browse the thirteen portrait PNG cards.
 They include message totals, first and most recent active dates, longest streak,
 monthly and weekday charts, busiest hour, busiest date, up to three eligible
-channels, and up to three longest sent messages by character count. **Tin nhắn
-dài nhất** shows the counts and dates in Vietnam time. A link to the original
-appears when its public, non-NSFW text channel is visible to the member and they
-can read its message history. The recap shows the page as text if image
-rendering fails or the bot lacks **Attach Files** in the channel.
+channels, up to three longest sent messages by character count, and the total
+images uploaded. **Tin nhắn dài nhất** shows counts and dates in Vietnam time.
+A link to the original appears when its public, non-NSFW text channel is visible
+to the member and they can read its message history. **Ảnh đã gửi** counts each
+image attachment, including GIF uploads. It excludes links, embeds, and stickers,
+and shows that data is unavailable when the snapshot lacks an image count.
+**Bạn hay trả lời** shows the reply count and its share of sent messages.
+**Emoji dùng nhiều nhất** ranks up to three emoji by how often you sent them.
+**Bạn hay trò chuyện với ai** shows current members you replied to most often.
+The recap shows the page as text if image rendering fails or the bot lacks
+**Attach Files** in the channel.
 
 The neutral launcher appears in the channel. Only the requester can open and
 see the recap. Controls expire after three minutes of inactivity. Run the
