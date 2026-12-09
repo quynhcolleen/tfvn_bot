@@ -103,9 +103,14 @@ class _Card:
         anchor: str = "lt",
     ) -> None:
         font = self._font(size, weight)
-        if font.getlength(value) > width:
-            size = max(16, int(size * width / font.getlength(value)))
+        length = font.getlength(value)
+        if length > width:
+            size = max(16, int(size * width / length))
             font = self._font(size, weight)
+            # Glyph advances can round differently at the resized font size.
+            while size > 16 and font.getlength(value) > width:
+                size -= 1
+                font = self._font(size, weight)
             if font.getlength(value) > width:
                 value = value.rstrip()
                 while value and font.getlength(value + "…") > width:
