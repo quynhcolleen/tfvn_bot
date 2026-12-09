@@ -9,7 +9,7 @@ from typing import Any
 from unicodedata import category, normalize
 
 import emoji
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from cogs.wrapped_up._wrapped_2026_data import emoji_display_label, format_message_share
 
@@ -50,8 +50,13 @@ def _date(value: str) -> str:
     return date.fromisoformat(value).strftime("%d/%m/%Y")
 
 
-def _label(value: str, fallback: str) -> str:
-    printable = "".join(char for char in value if not category(char).startswith("C"))
+def _label(value: str, fallback: str, *, keep_emoji_sequences: bool = False) -> str:
+    printable = "".join(
+        char for char in value
+        if not category(char).startswith("C") or (
+            keep_emoji_sequences and (char == "\u200d" or "\U000e0020" <= char <= "\U000e007f")
+        )
+    )
     return " ".join(normalize("NFC", printable).split())[:100] or fallback
 
 
@@ -192,25 +197,88 @@ class _Card:
             self.text(f"{index:02d}h", round(_LEFT + index * step), 766, size=20, color=_MUTED)
         self.text("24h", _RIGHT, 766, size=20, color=_MUTED, anchor="rt")
 
-    def _emoji_label(self, token: str, x: int, y: int) -> None:
+    def _emoji_run(
+        self, token: str, font: ImageFont.FreeTypeFont,
+    ) -> tuple[str, ImageFont.FreeTypeFont]:
+        key = (font.size, "Emoji")
+        if key not in self._fonts:
+            self._fonts[key] = ImageFont.truetype(_EMOJI_FONT_PATH, size=font.size)
+        icons = self._fonts[key]
+        base = token.replace("\ufe0e", "").replace("\ufe0f", "")
+        glyph = base if len(base) == 1 else token
+        # Noto Emoji uses one fixed advance for supported emoji glyphs. Missing
+        # glyphs and sequences that fail to shape into one glyph have other widths.
+        if icons.getlength(glyph) == icons.getlength("😀"):
+            return glyph, icons
+        return emoji.demojize(token), font
+
+    def _channel_label(self, label: str, x: int, y: int, width: int) -> None:
+        matches = emoji.emoji_list(label)
+        if not matches:
+            self.text(label, x, y, size=46, weight="Black", width=width)
+            return
+
+        segments = []
+        cursor = 0
+        for match in matches:
+            start, end = match["match_start"], match["match_end"]
+            if start > cursor:
+                segments.append((label[cursor:start], False))
+            segments.append((match["emoji"], True))
+            cursor = end
+        if cursor < len(label):
+            segments.append((label[cursor:], False))
+
+        font = self._font(46, "Black")
+        runs = [self._emoji_run(part, font) if is_emoji else (part, font)
+                for part, is_emoji in segments]
+        length = sum(run_font.getlength(part) for part, run_font in runs)
+        if length > width:
+            font = self._font(max(16, int(font.size * width / length)), "Black")
+            runs = [self._emoji_run(part, font) if is_emoji else (part, font)
+                    for part, is_emoji in segments]
+            length = sum(run_font.getlength(part) for part, run_font in runs)
+
+        baseline = y - min(run_font.getbbox(part, anchor="ls")[1] for part, run_font in runs)
+        end_x = x + width
+        if length > width:
+            end_x -= font.getlength("…")
+        for part, run_font in runs:
+            advance = run_font.getlength(part)
+            if x + advance > end_x:
+                if run_font is font:
+                    while part and x + font.getlength(part) > end_x:
+                        part = part[:-1].rstrip()
+                else:
+                    part = ""
+                self.draw.text((x, baseline), part + "…", font=font, fill=_PAPER, anchor="ls")
+                break
+            self.draw.text((x, baseline), part, font=run_font, fill=_PAPER, anchor="ls")
+            x += advance
+
+    def _emoji_label(self, token: str, x: int, y: int, width: int, artwork: bytes | None) -> None:
+        if artwork:
+            try:
+                with Image.open(BytesIO(artwork), formats=("WEBP", "PNG", "GIF")) as source:
+                    if max(source.size) <= 512:
+                        icon = ImageOps.contain(source.convert("RGBA"), (54, 54))
+                        self.image.paste(icon, (x, y + (54 - icon.height) // 2), icon)
+                        return
+            except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+                pass
+
         label = emoji_display_label(token)
         if label == token:
-            key = (52, "Emoji")
-            if key not in self._fonts:
-                self._fonts[key] = ImageFont.truetype(_EMOJI_FONT_PATH, size=key[0])
-            font = self._fonts[key]
-            base = token.replace("\ufe0e", "").replace("\ufe0f", "")
-            if font.layout_engine == ImageFont.Layout.RAQM or len(base) == 1:
-                glyph = font.getmask(token)
-                missing = font.getmask("\U0010ffff")
-                if glyph.getbbox() and bytes(glyph) != bytes(missing):
-                    self.draw.text((x, y), token, font=font, fill=_PAPER, anchor="lt")
-                    return
-            label = emoji.demojize(token)
-        self.text(label, x, y, size=46, weight="Black", width=_BODY_WIDTH - 86)
+            font = self._font(52, "Black")
+            label, run_font = self._emoji_run(token, font)
+            if run_font is not font:
+                self.draw.text((x, y), label, font=run_font, fill=_PAPER, anchor="lt")
+                return
+        self.text(label, x, y, size=46, weight="Black", width=width)
 
     def ranking(
-        self, rows: Sequence[tuple[str, str]], empty: str, *, emoji_labels: bool = False,
+        self, rows: Sequence[tuple[str, str]], empty: str, *,
+        channel_labels: bool = False, emoji_images: Mapping[str, bytes] | None = None,
     ) -> None:
         if not rows:
             self.text(empty, _LEFT, 484, size=42, color=self.accent, weight="ExtraBold")
@@ -220,12 +288,15 @@ class _Card:
             self.draw.rounded_rectangle((_LEFT, y, _LEFT + 58, y + 58), radius=16, fill=self.accent)
             self.text(f"{index:02d}", _LEFT + 29, y + 18, size=25, color=_INK,
                       weight="Black", anchor="mt", width=48)
-            if emoji_labels:
-                self._emoji_label(label, _LEFT + 86, y + 2)
+            x = _LEFT + 86
+            width = _BODY_WIDTH - 86
+            if emoji_images is not None:
+                self._emoji_label(label, x, y + 2, width, emoji_images.get(label))
+            elif channel_labels:
+                self._channel_label(label, x, y + 2, width)
             else:
-                self.text(label, _LEFT + 86, y + 2,
-                          size=46, weight="Black", width=_BODY_WIDTH - 86)
-            self.text(detail, _LEFT + 86, y + 71, size=27, color=_MUTED, width=_BODY_WIDTH - 86)
+                self.text(label, x, y + 2, size=46, weight="Black", width=width)
+            self.text(detail, x, y + 71, size=27, color=_MUTED, width=width)
             self.draw.line((_LEFT, y + 136, _RIGHT, y + 136), fill=_TRACK, width=2)
 
 
@@ -239,6 +310,7 @@ def render_wrapped_card(
     display_name: str,
     channels: Sequence[tuple[str, int]],
     partners: Sequence[tuple[str, int]] = (),
+    emoji_images: Mapping[str, bytes] | None = None,
 ) -> bytes:
     """Render one recap page using metrics and Discord-verified labels."""
     card = _Card(page)
@@ -274,9 +346,9 @@ def render_wrapped_card(
                 card.hero(_number(stats["peak_count"]), "Tin nhắn trong một ngày",
                           _date(stats["peak_date"]))
             case 7:
-                rows = [(f"#{_label(name, 'Kênh')}", f"{_number(count)} tin nhắn")
+                rows = [(f"#{_label(name, 'Kênh', keep_emoji_sequences=True)}", f"{_number(count)} tin nhắn")
                         for name, count in channels]
-                card.ranking(rows, "Chưa có kênh phù hợp để hiển thị.")
+                card.ranking(rows, "Chưa có kênh phù hợp để hiển thị.", channel_labels=True)
             case 8:
                 rows = [(f"{_number(entry['character_count'])} ký tự", _date(entry["sent_date"]))
                         for entry in stats.get("longest_messages", ())]
@@ -300,7 +372,7 @@ def render_wrapped_card(
                     card.ranking((), "Chưa có dữ liệu emoji.")
                 else:
                     rows = [(entry["emoji"], f"{_number(entry['count'])} lần") for entry in entries]
-                    card.ranking(rows, "Bạn chưa gửi emoji trong kỳ này.", emoji_labels=True)
+                    card.ranking(rows, "Bạn chưa gửi emoji trong kỳ này.", emoji_images=emoji_images or {})
             case 12:
                 if "top_reply_partners" not in stats:
                     empty = "Chưa có dữ liệu người bạn trả lời."

@@ -7,11 +7,16 @@ from io import BytesIO
 import logging
 from typing import Any
 
+import aiohttp
 import discord
 from discord.ext import commands
 
 from cogs.wrapped_up._wrapped_2026_card import render_wrapped_card
-from cogs.wrapped_up._wrapped_2026_data import emoji_display_label, format_message_share
+from cogs.wrapped_up._wrapped_2026_data import (
+    CUSTOM_EMOJI_PATTERN,
+    emoji_display_label,
+    format_message_share,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +44,9 @@ PAGE_COLORS = (
     0xB85574, 0x4D89A1, 0xB8694E,
 )
 REPLY_PARTNERS_PAGE = 12
+_EMOJI_PAGE = 11
+_EMOJI_DOWNLOAD_TIMEOUT = 3
+_MAX_EMOJI_IMAGE_BYTES = 1024 * 1024
 WEEKDAY_LABELS = (
     "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật",
 )
@@ -153,6 +161,43 @@ def _emoji_ranking(rows: Sequence[Mapping[str, Any]] | None) -> str:
     )
 
 
+async def _download_emoji_image(session: aiohttp.ClientSession, url: str) -> bytes | None:
+    try:
+        async with session.get(url, allow_redirects=False) as response:
+            if response.status != 200:
+                return None
+            if (
+                response.content_length is not None
+                and response.content_length > _MAX_EMOJI_IMAGE_BYTES
+            ):
+                return None
+            image = bytearray()
+            async for chunk in response.content.iter_chunked(16 * 1024):
+                if len(image) + len(chunk) > _MAX_EMOJI_IMAGE_BYTES:
+                    return None
+                image.extend(chunk)
+            return bytes(image) or None
+    except (aiohttp.ClientError, TimeoutError, OSError):
+        logger.debug("Could not download a Wrapped custom emoji", exc_info=True)
+        return None
+
+
+async def _load_emoji_images(rows: Sequence[Mapping[str, Any]]) -> dict[str, bytes]:
+    urls = {}
+    for entry in rows:
+        token = entry["emoji"]
+        match = CUSTOM_EMOJI_PATTERN.fullmatch(token)
+        if match:
+            # Request a still WebP so all uploaded emoji formats can appear in the PNG.
+            urls[token] = f"https://cdn.discordapp.com/emojis/{match['id']}.webp?size=128"
+    if not urls:
+        return {}
+    timeout = aiohttp.ClientTimeout(total=_EMOJI_DOWNLOAD_TIMEOUT)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        images = await asyncio.gather(*(_download_emoji_image(session, url) for url in urls.values()))
+    return {token: image for token, image in zip(urls, images, strict=True) if image}
+
+
 def _visible_reply_partners(
     rows: Sequence[Mapping[str, int]],
     guild: discord.Guild | None,
@@ -265,6 +310,12 @@ class Wrapped2026View(discord.ui.View):
                 if self.page == REPLY_PARTNERS_PAGE and self.stats is not None else []
             )
             try:
+                emoji_images = (
+                    await _load_emoji_images(self.stats.get("top_emojis", ()))
+                    if self.page == _EMOJI_PAGE and self.stats is not None else {}
+                )
+                if self.is_finished():
+                    return None
                 png = await to_thread(
                     render_wrapped_card,
                     page=self.page,
@@ -275,6 +326,7 @@ class Wrapped2026View(discord.ui.View):
                     display_name=member.display_name,
                     channels=channels,
                     partners=partners,
+                    emoji_images=emoji_images,
                 )
             except Exception:
                 logger.exception("Could not render Wrapped page %s", self.page + 1)

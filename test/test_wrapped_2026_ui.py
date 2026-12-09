@@ -1,8 +1,9 @@
 import asyncio
+from collections.abc import Sequence
 from datetime import date
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import discord
 
@@ -13,6 +14,8 @@ GUILD_ID = 100
 MEMBER_ID = 200
 CHANNEL_ID = 42
 PARTNER_ID = 501
+ANIMATED_EMOJI = "<a:wave:123456789012345678>"
+STATIC_EMOJI = "<:wave_hi:123456789012345679>"
 STATS = {
     "member_id": MEMBER_ID,
     "message_count": 1235,
@@ -29,7 +32,7 @@ STATS = {
     "reply_count": 238,
     "top_emojis": [
         {"emoji": "❤️", "count": 42},
-        {"emoji": "<a:wave:123456789012345678>", "count": 24},
+        {"emoji": ANIMATED_EMOJI, "count": 24},
         {"emoji": "🔥", "count": 13},
     ],
     "top_reply_partners": [{"member_id": PARTNER_ID, "count": 27}],
@@ -68,6 +71,18 @@ def make_interaction(guild: MagicMock, member: MagicMock) -> SimpleNamespace:
     )
 
 
+def emoji_response(*, status: int = 200, chunks: Sequence[bytes] = ()) -> MagicMock:
+    request = MagicMock()
+    stream = MagicMock()
+    stream.__aiter__.return_value = chunks
+    request.__aenter__.return_value = SimpleNamespace(
+        status=status,
+        content_length=None,
+        content=SimpleNamespace(iter_chunked=MagicMock(return_value=stream)),
+    )
+    return request
+
+
 class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.guild = MagicMock(spec=discord.Guild, id=GUILD_ID)
@@ -77,6 +92,12 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
             "cogs.wrapped_up._wrapped_2026_ui.render_wrapped_card",
             return_value=b"\x89PNG\r\n\x1a\n",
         ))
+
+        self.emoji_session = self.enterContext(patch(
+            "cogs.wrapped_up._wrapped_2026_ui.aiohttp.ClientSession",
+        ))
+        self.emoji_get = MagicMock(return_value=emoji_response(status=404))
+        self.emoji_session.return_value.__aenter__.return_value.get = self.emoji_get
 
         async def call_renderer(renderer, **kwargs):
             return renderer(**kwargs)
@@ -406,6 +427,75 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
                 view = self.make_view(member=legacy_stats)
                 view.page = page
                 self.assertIn(unavailable, view.current_embed(self.guild, self.member).description)
+
+    async def test_emoji_page_passes_custom_cdn_images_to_renderer(self) -> None:
+        stats = STATS | {"top_emojis": [
+            {"emoji": ANIMATED_EMOJI, "count": 24},
+            {"emoji": STATIC_EMOJI, "count": 20},
+            {"emoji": "🔥", "count": 13},
+        ]}
+        view = self.make_view(member=stats)
+        view.page = 10
+        self.emoji_get.side_effect = [
+            emoji_response(chunks=(b"still ", b"frame")),
+            emoji_response(chunks=(b"static image",)),
+        ]
+
+        interaction = make_interaction(self.guild, self.member)
+        await view.next_button.callback(interaction)
+
+        self.assertEqual(self.emoji_get.call_args_list, [
+            call(
+                "https://cdn.discordapp.com/emojis/123456789012345678.webp?size=128",
+                allow_redirects=False,
+            ),
+            call(
+                "https://cdn.discordapp.com/emojis/123456789012345679.webp?size=128",
+                allow_redirects=False,
+            ),
+        ])
+        self.assertEqual(self.render.call_args.kwargs["emoji_images"], {
+            ANIMATED_EMOJI: b"still frame",
+            STATIC_EMOJI: b"static image",
+        })
+        image = interaction.edit_original_response.await_args.kwargs["attachments"][0]
+        self.assertIn(":wave: · 24 lần", image.description)
+
+    async def test_unavailable_emoji_keeps_other_images_and_the_card(self) -> None:
+        stats = STATS | {"top_emojis": [
+            {"emoji": ANIMATED_EMOJI, "count": 24},
+            {"emoji": STATIC_EMOJI, "count": 20},
+        ]}
+        view = self.make_view(member=stats)
+        view.page = 11
+        timeout = emoji_response()
+        timeout.__aenter__.side_effect = TimeoutError
+        with patch("cogs.wrapped_up._wrapped_2026_ui._MAX_EMOJI_IMAGE_BYTES", 8):
+            for failed in (
+                emoji_response(status=404),
+                timeout,
+                emoji_response(chunks=(b"12345", b"67890")),
+            ):
+                self.emoji_get.side_effect = [failed, emoji_response(chunks=(b"image",))]
+                interaction = make_interaction(self.guild, self.member)
+                await view.edit_current_page(interaction)
+                self.assertEqual(self.render.call_args.kwargs["emoji_images"], {
+                    STATIC_EMOJI: b"image",
+                })
+                image = interaction.edit_original_response.await_args.kwargs["attachments"][0]
+                self.assertIn(":wave: · 24 lần", image.description)
+
+    async def test_emoji_page_skips_downloads_without_image_permissions(self) -> None:
+        self.view.page = 11
+        for permissions in (
+            discord.Permissions(embed_links=True), discord.Permissions(attach_files=True),
+        ):
+            interaction = make_interaction(self.guild, self.member)
+            interaction.app_permissions = permissions
+            await self.view.edit_current_page(interaction)
+            self.assertEqual(interaction.edit_original_response.await_args.kwargs["attachments"], [])
+        self.emoji_session.assert_not_called()
+        self.render.assert_not_called()
 
     async def test_partner_card_shows_current_non_bot_members_and_escapes_names(self) -> None:
         self.view.page = 12
