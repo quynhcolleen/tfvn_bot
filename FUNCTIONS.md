@@ -388,7 +388,11 @@ to the member and they can read its message history. **Ảnh đã gửi** counts
 image attachment, including GIF uploads. It excludes links, embeds, and stickers,
 and shows that data is unavailable when the snapshot lacks an image count.
 **Bạn hay trả lời** shows the reply count and its share of sent messages.
+**Kênh quen thuộc** renders Unicode emoji in color and preserves box-drawing
+dividers such as `┆`. Unsupported separators such as `︱` use readable equivalents.
 **Emoji dùng nhiều nhất** ranks up to three emoji by how often you sent them.
+Its card shows custom emoji artwork from Discord, using a still image for
+animated emoji and a shortcode when the artwork is unavailable.
 **Bạn hay trò chuyện với ai** shows current members you replied to most often.
 The recap shows the page as text if image rendering fails or the bot lacks
 **Embed Links** or **Attach Files** in the channel.

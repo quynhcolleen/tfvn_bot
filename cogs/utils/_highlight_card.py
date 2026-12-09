@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-import unicodedata
 
 from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
+from cogs.utils._channel_name import normalize_channel_name_text
 from cogs.utils._highlight_font import load_highlight_font as _load_fallback_font
 from cogs.utils._highlight_media import (
     MAX_HIGHLIGHT_EMBEDS,
@@ -79,54 +79,6 @@ TEXT_MAX_WIDTH = CARD_WIDTH - PADDING - AVATAR_SIZE - AVATAR_TEXT_GAP - PADDING
 VIETNAM_TIMEZONE = timezone(timedelta(hours=7), name="UTC+07:00")
 
 
-def _channel_name_aliases() -> dict[int, str | None]:
-    """Map Discord-name decorations the bundled fonts cannot draw."""
-    table: dict[int, str | None] = {
-        ord(_UNSUPPORTED_GLYPH): None,
-        0x00A6: "|",  # broken bar
-        0x30FB: "·",  # katakana middle dot
-        0xFF65: "·",  # halfwidth katakana middle dot
-        0x301C: "~",  # wave dash
-        0x3030: "~",  # wavy dash
-        0x3008: "<",
-        0x3009: ">",
-        0x300A: "<",
-        0x300B: ">",
-        0x300C: "[",  # 「
-        0x300D: "]",
-        0x300E: "[",
-        0x300F: "]",
-        0x3010: "[",  # 【
-        0x3011: "]",
-        0x3014: "[",
-        0x3015: "]",
-        0x3016: "[",
-        0x3017: "]",
-        0x3018: "[",
-        0x3019: "]",
-        0x301A: "[",
-        0x301B: "]",
-        0xFE31: "|",
-        0xFE33: "|",
-        0xFF62: "[",  # ｢
-        0xFF63: "]",
-    }
-    for codepoint in range(0x2500, 0x2580):
-        name = unicodedata.name(chr(codepoint), "")
-        has_vertical = "VERTICAL" in name
-        has_horizontal = "HORIZONTAL" in name
-        if has_vertical and not has_horizontal:
-            table[codepoint] = "|"
-        elif has_horizontal and not has_vertical:
-            table[codepoint] = "-"
-        else:
-            table[codepoint] = "+"
-    return table
-
-
-_CHANNEL_NAME_TRANSLATION = str.maketrans(_channel_name_aliases())
-
-
 def format_highlight_channel_name(channel_name: str) -> str:
     """Build a channel header that bundled fonts can draw.
 
@@ -137,10 +89,8 @@ def format_highlight_channel_name(channel_name: str) -> str:
     """
     collapsed = _HORIZONTAL_WHITESPACE.sub(
         " ",
-        unicodedata.normalize("NFKC", channel_name.replace("\n", " ")),
+        normalize_channel_name_text(channel_name.replace("\n", " ")),
     ).strip()
-    collapsed = collapsed.translate(_CHANNEL_NAME_TRANSLATION).strip()
-    collapsed = _HORIZONTAL_WHITESPACE.sub(" ", collapsed)
     collapsed = collapsed.lstrip("#").strip()
     return collapsed or "channel"
 
