@@ -298,6 +298,7 @@ tfvn_bot/
         ├── _giveaway_ui.py              Create form, role selects, and guild settings panel
         ├── vote.py                      Persistent reaction polls and result scheduling
         ├── highlight.py                 Requirements button, replacing startup/post prompts, 💀 listener, chat PNG, TV reply
+        ├── _channel_name.py             Shared channel label normalization for PNG cards
         ├── _highlight_helpers.py        Skull/interval/prompt-delay knobs, NSFW skip, channel helpers
         ├── _highlight_card.py           Discord dark-theme chat PNG, image gallery, and embed rendering
         ├── _highlight_font.py           Portable meter-block and rainbow-flag drawing with bundled fonts

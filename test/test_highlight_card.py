@@ -89,6 +89,7 @@ class TestHighlightChannelName(unittest.TestCase):
             format_highlight_channel_name("💬┃chém-gió"),
             "💬|chém-gió",
         )
+        self.assertEqual(format_highlight_channel_name("🌸︱trò-chuyện"), "🌸|trò-chuyện")
         self.assertEqual(format_highlight_channel_name("「chat」"), "[chat]")
         self.assertEqual(format_highlight_channel_name("【chat】"), "[chat]")
 

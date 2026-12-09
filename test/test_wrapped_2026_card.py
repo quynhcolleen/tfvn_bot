@@ -81,6 +81,36 @@ class TestWrapped2026Cards(unittest.TestCase):
                     self.render(7, channels=((f"{second}-trò-chuyện", 180),)),
                 )
 
+    def test_channel_card_draws_decorative_separators_next_to_emoji(self):
+        expected = self.render(7, channels=(("💬|chém-gió", 180),))
+        for separator in ("︱", "｜"):
+            with self.subTest(separator=separator):
+                self.assertEqual(
+                    self.render(7, channels=((f"💬{separator}chém-gió", 180),)), expected,
+                )
+
+    def test_channel_card_draws_the_rainbow_in_color_and_preserves_the_dashed_line(self):
+        rendered = self.render(7, channels=(("🌈┆general", 180),))
+        with Image.open(BytesIO(rendered)) as image:
+            colors = image.crop((212, 327, 264, 381)).getcolors(4096)
+            self.assertTrue(any(red > 220 and green < 140 for _, (red, green, _) in colors))
+            self.assertTrue(any(blue > 175 and red < 120 for _, (red, _, blue) in colors))
+
+            dash_rows = [
+                any(image.getpixel((x, y))[0] > 180 for x in range(275, 287))
+                for y in range(327, 382)
+            ]
+            dash_starts = sum(current and not previous for previous, current in zip(
+                [False] + dash_rows[:-1], dash_rows, strict=True,
+            ))
+            self.assertEqual(dash_starts, 3)
+
+    def test_channel_card_draws_symbols_without_an_emoji_in_the_name(self):
+        self.assertNotEqual(
+            self.render(7, channels=(("✦・tâm-sự", 180),)),
+            self.render(7, channels=(("♡・tâm-sự", 180),)),
+        )
+
     def test_photo_cards_distinguish_zero_and_unavailable_counts(self):
         legacy = {key: value for key, value in STATS.items() if key != "photo_count"}
         self.assertEqual(len({
