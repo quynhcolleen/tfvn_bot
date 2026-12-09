@@ -1,8 +1,9 @@
 from datetime import date
 from io import BytesIO
 import unittest
+from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from cogs.wrapped_up._wrapped_2026_card import CARD_SIZE, render_wrapped_card
 from cogs.wrapped_up._wrapped_2026_ui import PAGE_TITLES
@@ -67,6 +68,23 @@ class TestWrapped2026Cards(unittest.TestCase):
         self.assertNotEqual(self.render(0, stats=None), original)
         self.assertNotEqual(self.render(0, stats={**STATS, "message_count": 781}), original)
         self.assertEqual(self.render(0), original)
+
+    def test_overview_and_reply_counts_keep_the_last_digit_with_basic_layout(self):
+        truetype = ImageFont.truetype
+
+        def basic_font(*args, **kwargs):
+            kwargs["layout_engine"] = ImageFont.Layout.BASIC
+            return truetype(*args, **kwargs)
+
+        with patch.object(ImageFont, "truetype", side_effect=basic_font):
+            for page, count_field in ((0, "message_count"), (10, "reply_count")):
+                with self.subTest(page=page):
+                    # The two reply counts share the same percentage at one decimal place.
+                    stats = STATS | {"message_count": 104_000}
+                    self.assertNotEqual(
+                        self.render(page, stats=stats | {count_field: 24_567}),
+                        self.render(page, stats=stats | {count_field: 24_568}),
+                    )
 
     def test_partial_month_and_missing_longest_messages_have_graphical_states(self):
         self.assertNotEqual(self.render(3, cutoff=date(2026, 1, 5)), self.render(3))
