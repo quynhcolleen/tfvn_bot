@@ -378,7 +378,7 @@ persistent Crocodile Dentist lives in `cogs.minigames.crocodile_dentist.crocodil
 
 Use the configured prefix, for example `!tfd wrapped_2026`. The first card
 appears in the channel immediately. The requester can use **Trước** and **Sau**
-to browse the thirteen portrait PNG cards.
+to browse the fourteen portrait PNG cards.
 They include message totals, first and most recent active dates, longest streak,
 monthly and weekday charts, busiest hour, busiest date, up to three eligible
 channels, up to three longest sent messages by character count, and the total
@@ -394,6 +394,10 @@ dividers such as `┆`. Unsupported separators such as `︱` use readable equiva
 Its card shows custom emoji artwork from Discord, using a still image for
 animated emoji and a shortcode when the artwork is unavailable.
 **Bạn hay trò chuyện với ai** shows current members you replied to most often.
+**Bạn đã viết bao nhiêu?** shows the available character, word, and link totals.
+It estimates how many book pages you wrote at 2,000 characters per page when
+the character total is available. It displays known zeroes and reports missing
+data if the snapshot contains none of these totals.
 The recap shows the page as text if image rendering fails or the bot lacks
 **Embed Links** or **Attach Files** in the channel.
 

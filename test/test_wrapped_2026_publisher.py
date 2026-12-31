@@ -97,21 +97,23 @@ class TestWrappedBatchValidation(unittest.TestCase):
         publish.assert_not_called()
         self.assertIn("Validated through 2026-12-07 (1 member rows)", output.getvalue())
 
-    def test_photo_count_may_be_missing_zero_or_greater_than_message_count(self) -> None:
-        payload = sample_batch()
-        self.assertNotIn("photo_count", validate_batch(payload).members[0])
-        for count in (0, 8):
-            with self.subTest(count=count):
-                payload["members"][0]["photo_count"] = count
-                self.assertEqual(validate_batch(payload).members[0]["photo_count"], count)
+    def test_optional_totals_may_be_missing_zero_or_greater_than_message_count(self) -> None:
+        for field in ("photo_count", "character_count", "word_count", "link_count"):
+            payload = sample_batch()
+            self.assertNotIn(field, validate_batch(payload).members[0])
+            for count in (0, 8):
+                with self.subTest(field=field, count=count):
+                    payload["members"][0][field] = count
+                    self.assertEqual(validate_batch(payload).members[0][field], count)
 
-    def test_photo_count_rejects_invalid_totals(self) -> None:
-        for count in (-1, True, 1.5, "3", 2**63):
-            with self.subTest(count=count):
-                payload = sample_batch()
-                payload["members"][0]["photo_count"] = count
-                with self.assertRaisesRegex(ValueError, "Invalid count"):
-                    validate_batch(payload)
+    def test_rejects_invalid_optional_totals(self) -> None:
+        for field in ("photo_count", "character_count", "word_count", "link_count"):
+            for count in (-1, True, 1.5, "3", None, 2**63):
+                with self.subTest(field=field, count=count):
+                    payload = sample_batch()
+                    payload["members"][0][field] = count
+                    with self.assertRaisesRegex(ValueError, "Invalid count"):
+                        validate_batch(payload)
 
     def test_conversation_aggregates_accept_zero_valid_emoji_and_partner_ids(self) -> None:
         payload = sample_batch()

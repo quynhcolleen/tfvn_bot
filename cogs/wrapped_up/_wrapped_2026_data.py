@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import date
 import re
+from typing import Any
 
 import emoji
 
@@ -11,6 +12,14 @@ FIRST_DAY = date(2026, 1, 1)
 LAST_DAY = date(2026, 12, 31)
 MEMBER_COLLECTION = "wrapped_2026_members"
 LEGACY_PUBLICATION_COLLECTION = "wrapped_2026_publications"
+_CONTENT_LABELS = {
+    "character_count": "Ký tự",
+    "word_count": "Từ",
+    "link_count": "Liên kết",
+}
+_CHARACTERS_PER_PAGE = 2_000
+BOOK_PAGE_BASIS = f"{_CHARACTERS_PER_PAGE:,} ký tự/trang".replace(",", ".")
+NO_CONTENT_TOTALS = "Chưa có dữ liệu về ký tự, từ và liên kết."
 MEMBER_FIELDS = frozenset({
     "member_id", "message_count", "active_days", "first_active_date",
     "last_active_date", "longest_streak_days", "monthly_counts", "weekday_counts",
@@ -18,6 +27,7 @@ MEMBER_FIELDS = frozenset({
 })
 OPTIONAL_MEMBER_FIELDS = frozenset({
     "longest_messages", "photo_count", "reply_count", "top_emojis", "top_reply_partners",
+    *_CONTENT_LABELS,
 })
 CUSTOM_EMOJI_PATTERN = re.compile(r"<a?:(?P<name>[A-Za-z0-9_]{2,32}):(?P<id>[1-9][0-9]{0,18})>")
 
@@ -49,6 +59,25 @@ def format_message_share(count: int, total: int) -> str:
     tenths = (1000 * count + total // 2) // total if total else 0
     whole, fraction = divmod(tenths, 10)
     return f"{whole},{fraction}%" if fraction else f"{whole}%"
+
+
+def content_totals(member: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """Keep reported zeroes and omit totals the counter did not supply."""
+    return [(label, member[key]) for key, label in _CONTENT_LABELS.items() if key in member]
+
+
+def format_book_pages(characters: int) -> str:
+    """Estimate book length to a tenth of a page without rounding short texts to zero."""
+    if characters == 0:
+        return "0 trang sách"
+    if characters < _CHARACTERS_PER_PAGE:
+        return "Chưa đầy 1 trang sách"
+    tenths = (characters * 10 + _CHARACTERS_PER_PAGE // 2) // _CHARACTERS_PER_PAGE
+    pages, fraction = divmod(tenths, 10)
+    amount = f"{pages:,}".replace(",", ".")
+    if fraction:
+        amount += f",{fraction}"
+    return f"Khoảng {amount} trang sách"
 
 
 def _count(value: object, minimum: int = 0) -> int:
@@ -175,8 +204,9 @@ def validate_member(document: Mapping[str, object], data_through: date) -> None:
     _validate_channels(document["top_channels"], total)
     if "longest_messages" in document:
         _validate_longest_messages(document["longest_messages"], total, first, last)
-    if "photo_count" in document:
-        _count(document["photo_count"])
+    for field in ("photo_count", *_CONTENT_LABELS):
+        if field in document:
+            _count(document[field])
     replies = _count(document["reply_count"]) if "reply_count" in document else total
     if replies > total:
         raise ValueError("Reply count exceeds the message total")
