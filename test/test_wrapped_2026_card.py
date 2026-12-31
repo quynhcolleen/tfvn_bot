@@ -20,6 +20,9 @@ STATS = {
     "busiest_hour": 23,
     "peak_count": 38,
     "peak_date": "2026-12-05",
+    "character_count": 124_600,
+    "word_count": 21_302,
+    "link_count": 83,
     "longest_messages": [{"character_count": 2000, "sent_date": "2026-12-05"}],
     "photo_count": 46,
     "reply_count": 238,
@@ -163,3 +166,13 @@ class TestWrapped2026Cards(unittest.TestCase):
 
     def test_reply_partner_card_renders_visible_names_or_an_empty_state(self):
         self.assertNotEqual(self.render(12), self.render(12, partners=(("Minh Trần", 37),)))
+
+    def test_writing_card_renders_each_total_and_distinguishes_missing_from_zero(self):
+        original = self.render(13)
+        for field in ("character_count", "word_count", "link_count"):
+            with self.subTest(field=field):
+                missing = {key: value for key, value in STATS.items() if key != field}
+                zero = STATS | {field: 0}
+                self.assertEqual(len({
+                    original, self.render(13, stats=missing), self.render(13, stats=zero),
+                }), 3)

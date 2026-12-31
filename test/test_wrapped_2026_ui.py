@@ -28,6 +28,9 @@ STATS = {
     "busiest_hour": 23,
     "peak_date": "2026-02-20",
     "peak_count": 125,
+    "character_count": 124_600,
+    "word_count": 21_302,
+    "link_count": 83,
     "photo_count": 1406,
     "reply_count": 238,
     "top_emojis": [
@@ -172,6 +175,8 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
             ("**238** tin nhắn trả lời", "**19,3%** tổng số tin nhắn"),
             ("❤️ · **42** lần", ":wave: · **24** lần", "🔥 · **13** lần"),
             ("**Bạn An** · 27 lượt trả lời",),
+            ("**124.600** ký tự", "**21.302** từ", "**83** liên kết",
+             "Khoảng 62,3 trang sách", "2.000 ký tự/trang"),
         )
         for index, (title, details) in enumerate(zip(PAGE_TITLES, expected_details, strict=True)):
             embed = self.view.current_embed(self.guild, self.member)
@@ -412,6 +417,44 @@ class TestWrapped2026View(unittest.IsolatedAsyncioTestCase):
                 embed = view.current_embed(self.guild, self.member)
                 self.assertEqual(embed.title, "Ảnh đã gửi")
                 self.assertEqual(embed.description, expected)
+
+    async def test_writing_page_only_compares_known_character_totals(self) -> None:
+        legacy = {
+            key: value for key, value in STATS.items()
+            if key not in ("character_count", "word_count", "link_count")
+        }
+        view = self.make_view(member=legacy)
+        view.page = 13
+        self.assertIn("Chưa có dữ liệu", view.current_embed(self.guild, self.member).description)
+
+        view = self.make_view(member=legacy | {"word_count": 120, "link_count": 0})
+        view.page = 13
+        self.assertEqual(
+            view.current_embed(self.guild, self.member).description,
+            "**120** từ\n**0** liên kết",
+        )
+        for count, expected in (
+            (0, "0 trang sách"),
+            (1_999, "Chưa đầy 1 trang sách"),
+            (2_000, "Khoảng 1 trang sách"),
+            (2_500, "Khoảng 1,3 trang sách"),
+            (2_001_000, "Khoảng 1.000,5 trang sách"),
+        ):
+            with self.subTest(characters=count):
+                view = self.make_view(member=legacy | {"character_count": count})
+                view.page = 13
+                description = view.current_embed(self.guild, self.member).description
+                self.assertIn(f"**{expected}** (2.000 ký tự/trang)", description)
+
+    async def test_writing_card_alt_text_includes_totals_and_page_estimate(self) -> None:
+        self.view.page = 13
+        interaction = make_interaction(self.guild, self.member)
+        await self.view.edit_current_page(interaction)
+        attachment = interaction.edit_original_response.await_args.kwargs["attachments"][0]
+        self.assertIn("124.600 ký tự", attachment.description)
+        self.assertIn("21.302 từ", attachment.description)
+        self.assertIn("83 liên kết", attachment.description)
+        self.assertIn("Khoảng 62,3 trang sách (2.000 ký tự/trang)", attachment.description)
 
     async def test_conversation_pages_distinguish_empty_data_from_missing_fields(self) -> None:
         for page, field, empty, expected, unavailable in (

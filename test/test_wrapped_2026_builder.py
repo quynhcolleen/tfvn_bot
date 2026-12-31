@@ -182,6 +182,55 @@ class TestWrapped2026Builder(unittest.TestCase):
         self.assertNotIn("top_emojis", missing)
         self.assertEqual(missing["message_count"], 2)
 
+    def test_text_totals_count_unique_messages_and_exclude_markup_from_words(self):
+        timestamp = "2026-01-02T00:00:00Z"
+        texts = [
+            "Xin cha\u0300o, Việt Nam! 👋 <@123> <@!456> <@&789> <#999> <:wave:301>",
+            "Đọc [ở đây](https://example.test/path_(one)) <HTTPS://example.test/path>",
+            "www.example.test\nwww.example.test <t:1234567890:R>",
+            "A @everyone @here </help:123>",
+        ]
+        rows = [archived_message(i, timestamp, content=text) for i, text in enumerate(texts, 1)]
+        rows.extend([
+            archived_message(1, timestamp, content="ignored duplicate"),
+            archived_message(5, timestamp, content="ignored bot", author_bot=True),
+            archived_message(6, timestamp, content="ignored guild", guild_id=999),
+            archived_message(7, timestamp, content="", author_id=202),
+        ])
+        batch = self.build(rows)
+        member, other = batch["members"]
+        self.assertEqual(member["message_count"], 4)
+        self.assertEqual(member["character_count"], sum(map(len, texts)))
+        self.assertEqual(member["word_count"], 8)
+        self.assertEqual(member["link_count"], 4)
+        self.assertEqual(len(member["longest_messages"]), 3)
+        for key in ("character_count", "word_count", "link_count"):
+            self.assertEqual(other[key], 0)
+        for row in (member, other):
+            validate_member(row, DATA_THROUGH)
+        self.assertNotIn("example.test", json.dumps(batch))
+        self.assertNotIn("Xin", json.dumps(batch))
+
+    def test_missing_measurements_only_suppress_the_affected_totals(self):
+        timestamp = "2026-01-02T00:00:00Z"
+        member = self.build([
+            message(1, timestamp, content="abc", content_length=12, word_count=7, link_count=2),
+            message(2, timestamp, content_length=5, link_count=0),
+            message(3, timestamp, content="abc"),
+        ])["members"][0]
+        self.assertEqual(member["character_count"], 20)
+        self.assertNotIn("word_count", member)
+        self.assertEqual(member["link_count"], 2)
+        self.assertEqual(member["longest_messages"][0]["character_count"], 12)
+
+        member = self.build([
+            message(1, timestamp, content="abc"), message(2, timestamp, word_count=0),
+        ])["members"][0]
+        self.assertNotIn("character_count", member)
+        self.assertEqual(member["word_count"], 1)
+        self.assertNotIn("link_count", member)
+        self.assertEqual(member["longest_messages"][0]["character_count"], 3)
+
     def test_longest_messages_use_available_lengths_and_keep_only_three_unique_ids(self):
         timestamp = "2026-01-01T17:00:00Z"
         rows = [
@@ -205,11 +254,19 @@ class TestWrapped2026Builder(unittest.TestCase):
         self.assertEqual(other_member["longest_messages"][0]["message_id"], 16)
         self.assertNotIn("private message", json.dumps(batch))
 
-    def test_explicit_length_must_be_a_nonnegative_bson_integer(self):
-        for value in (-1, True, "500", None, 2**63):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(ValueError, "Line 1: content_length"):
-                    self.build([message(1, "2026-01-01T00:00:00Z", content_length=value)])
+    def test_text_counts_must_fit_nonnegative_bson_integers(self):
+        timestamp = "2026-01-01T00:00:00Z"
+        for key in ("content_length", "word_count", "link_count"):
+            for value in (-1, 1.5, True, None, "2", 2**63):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaisesRegex(ValueError, f"Line 1: {key}"):
+                        self.build([message(1, timestamp, **{key: value})])
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "exceeds BSON integer range"):
+                    self.build([
+                        message(1, timestamp, **{key: 2**63 - 1}),
+                        message(2, timestamp, **{key: 1}),
+                    ])
 
     def test_photos_count_individual_uploads_with_normalized_count_precedence(self):
         timestamp = "2026-01-01T00:00:00Z"

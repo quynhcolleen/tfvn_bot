@@ -20,7 +20,14 @@ from cogs.utils._quote_card import (
     _FallbackFont,
     _UNSUPPORTED_GLYPH,
 )
-from cogs.wrapped_up._wrapped_2026_data import emoji_display_label, format_message_share
+from cogs.wrapped_up._wrapped_2026_data import (
+    BOOK_PAGE_BASIS,
+    NO_CONTENT_TOTALS,
+    content_totals,
+    emoji_display_label,
+    format_book_pages,
+    format_message_share,
+)
 
 
 CARD_SIZE = (800, 1024)
@@ -45,6 +52,7 @@ _PALETTES = (
     ("#FFBBD3", "#B85574", "#FFC6D9"),
     ("#BAE9F4", "#4D89A1", "#B5EDFB"),
     ("#FFD1A5", "#B8694E", "#FFD6B0"),
+    ("#CFC1FF", "#6954AF", "#D4C4FF"),
 )
 _WEEKDAYS = ("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
 _INK = "#211930"
@@ -167,6 +175,26 @@ class _Card:
         self.draw.line((_LEFT, 560, _RIGHT, 560), fill=_TRACK, width=2)
         self.text("Ngày hoạt động gần nhất", _LEFT, 620, size=30, color=_MUTED)
         self.text(last, _LEFT, 678, size=91, weight="Black")
+
+    def writing(self, stats: Mapping[str, Any]) -> None:
+        rows = content_totals(stats)
+        if not rows:
+            self.ranking((), NO_CONTENT_TOTALS)
+            return
+
+        characters = stats.get("character_count")
+        center = 489 if characters is not None else 589
+        row_step = 126
+        start = center - (len(rows) - 1) * row_step // 2
+        for index, (label, count) in enumerate(rows):
+            y = start + index * row_step
+            self.text(label, _LEFT, y, size=34, anchor="lm")
+            self.text(_number(count), _RIGHT, y, size=76, color=self.accent,
+                      weight="Black", width=435, anchor="rm")
+        if characters is not None:
+            self.draw.line((_LEFT, 700, _RIGHT, 700), fill=_TRACK, width=2)
+            self.text(format_book_pages(characters), _LEFT, 742, size=46, weight="Black")
+            self.text(BOOK_PAGE_BASIS, _LEFT, 822, size=26, color=_MUTED)
 
     def chart(
         self,
@@ -450,6 +478,8 @@ def render_wrapped_card(
                 rows = [(_label(name, "Thành viên"), f"{_number(count)} lượt trả lời")
                         for name, count in partners]
                 card.ranking(rows, empty)
+            case 13:
+                card.writing(stats)
 
     output = BytesIO()
     card.image.save(output, format="PNG", compress_level=4)
