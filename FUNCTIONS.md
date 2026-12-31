@@ -860,8 +860,9 @@ value only at startup. Prompts accept `cancel` and expire after 120 seconds.
 | Feature | Type | Description |
 | --- | --- | --- |
 | Lunar New Year 2026 | Message listener | During a fixed UTC window (2026-02-16–17), messages containing keywords like `năm mới`, `nmvv`, `2026`, or `new year` get a one-time personal greeting |
+| New Year 2027 | Message listener | On January 1, 2027 (UTC+7), each user gets one greeting for a message containing `năm mới`, `nmvv`, `2027`, or `new year`. Receipts are stored in `happy_new_year_2027`. |
 
-**Module:** `cogs.happy_new_year.happy_lunar_new_year_2026`
+**Modules:** `cogs.happy_new_year.happy_lunar_new_year_2026`, `cogs.happy_new_year.happy_new_year_2027`
 
 ---
 
@@ -922,7 +923,7 @@ area51_fire
 setting, setting set_variable, setting get_variable, mod_logs
 ```
 
-**Automatic features:** random bot activity rotation at random 5–15 minute intervals, paused while an Administrator's temporary `bot_status` override is active; welcome and differentiated leave/kick/ban announcements, AFK monitoring, banned-word discipline, booster unboost janitor, birthday announcements, job-reminder and bedtime-reminder loops, bedtime chat replies, giveaway/vote end scheduling, highlight posting when a SFW message reaches `HIGHLIGHT_THRESHOLD` unique non-bot 💀 (Discord-chat PNG to `HIGHLIGHT_CHANNEL`, at most one post per guild every `HIGHLIGHT_MIN_INTERVAL_SECONDS`; Vietnamese congrats reply on the source message; NSFW channels are ignored), Area 51 honeypot, MrBeast photo-dump warnings (same images in another channel; 5th dump / 30s click, 7th dump timeout) and staff decision panel, Lunar New Year greeting, word-game message handling. All departure variants use `BYE_CHANNEL`; View Audit Log permission is required to reliably distinguish kicks from voluntary leaves.
+**Automatic features:** random bot activity rotation at random 5–15 minute intervals, paused while an Administrator's temporary `bot_status` override is active; welcome and differentiated leave/kick/ban announcements, AFK monitoring, banned-word discipline, booster unboost janitor, birthday announcements, job-reminder and bedtime-reminder loops, bedtime chat replies, giveaway/vote end scheduling, highlight posting when a SFW message reaches `HIGHLIGHT_THRESHOLD` unique non-bot 💀 (Discord-chat PNG to `HIGHLIGHT_CHANNEL`, at most one post per guild every `HIGHLIGHT_MIN_INTERVAL_SECONDS`; Vietnamese congrats reply on the source message; NSFW channels are ignored), Area 51 honeypot, MrBeast photo-dump warnings (same images in another channel; 5th dump / 30s click, 7th dump timeout) and staff decision panel, New Year greetings, word-game message handling. All departure variants use `BYE_CHANNEL`; View Audit Log permission is required to reliably distinguish kicks from voluntary leaves.
 
 Use `highlight` with the configured bot prefix (for example, `!tfd highlight`)
 to view the current requirements and destination channel, or a notice when no

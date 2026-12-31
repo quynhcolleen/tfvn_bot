@@ -191,8 +191,9 @@ tfvn_bot/
     │       ├── _tarot_ui.py        Owner-only spread select and per-card flip views
     │       └── _tarot_render.py    Spread cloth using bundled Rider-Waite-Smith card scans
     ├── happy_new_year/
-    │   └── happy_lunar_new_year_2026.py
+    │   ├── happy_lunar_new_year_2026.py
     │                                     Time-limited one-time Lunar New Year greeting
+    │   └── happy_new_year_2027.py        One-time January 1 greeting
     ├── interaction/
     │   ├── cat.py, dog.py             External animal-image API commands
     │   ├── meme_interaction.py        Static meme response command
