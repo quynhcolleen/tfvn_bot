@@ -5,6 +5,10 @@ from discord.ext import commands
 
 
 VIETNAM_TIME = datetime.timezone(datetime.timedelta(hours=7))
+GREETING_KEYWORDS = (
+    "năm mới", "nam moi", "nmvv", "cmnm", "2027",
+    "new year", "newyear", "hny", "giao thừa", "giao thua",
+)
 
 
 class HappyNewYear2027CommandCog(commands.Cog):
@@ -20,7 +24,7 @@ class HappyNewYear2027CommandCog(commands.Cog):
             return
 
         content = ctx.content.lower()
-        if not any(keyword in content for keyword in ("năm mới", "nmvv", "2027", "new year")):
+        if not any(keyword in content for keyword in GREETING_KEYWORDS):
             return
 
         greetings = self.bot.db["happy_new_year_2027"]
@@ -31,6 +35,9 @@ class HappyNewYear2027CommandCog(commands.Cog):
             f"Chúc mừng năm mới 2027 {ctx.author.mention}! 🎉🎊\n"
             f"Chúc bạn năm mới giỏi giang hơn nè, giàu sang hơn nè, và ngày càng xinh xắnnn, đáng yêu hếttt phần thiên hạ luôn nha UwU 🥳 \n"
             f"Cảm ơn bạn vì đã ở đây và là một mảnh ghép siêu quan trọng của server, thương bạn nhiều ơi là nhiều luôn óoooo  ❣️ ❣️ ❣️ \n"
+            f"Chúc bạn có thật nhiều dịp cười tới đau bụng với hội bạn thân, cả ngoài đời lẫn trong server mình nhaaa 🤭 \n"
+            f"Mong điều bạn cứ hẹn ‘để năm sau’ cuối cùng cũng thành hiện thực trong năm nay nè ✨ \n"
+            f"Ngày nào thấy hơi mệt thì cứ nghỉ một xíu, ghé đây tụi mình tám chuyện với nhau cho vui nhó 💕 \n"
             f"Năm mới hy vọng được tương tác với nhau nhiều hơn nhóoooooo 😘"
         )
 

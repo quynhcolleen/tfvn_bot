@@ -20,3 +20,16 @@ class TestHappyNewYear2027(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(message.reply.await_count, int(seconds >= 0))
         self.assertEqual(receipts.find_one.call_count, 2)
         receipts.insert_one.assert_called_once_with({"user_id": 42, "timestamp": start})
+
+    async def test_greeting_variants(self):
+        receipts = Mock()
+        receipts.find_one.return_value = None
+        cog = event.HappyNewYear2027CommandCog(Mock(db={"happy_new_year_2027": receipts}))
+        with patch.object(event.datetime, "datetime") as clock:
+            clock.now.return_value = cog.start_time
+            for content in ("Chuc mung nam moi!", "CMNM", "HappyNewYear", "HNY!",
+                            "Giao thừa", "giao thua", "hello", "happy birthday"):
+                with self.subTest(content=content):
+                    message = Mock(content=content, reply=AsyncMock())
+                    await cog.on_message(message)
+                    self.assertEqual(message.reply.await_count, int(content not in ("hello", "happy birthday")))

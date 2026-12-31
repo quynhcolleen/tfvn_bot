@@ -860,7 +860,7 @@ value only at startup. Prompts accept `cancel` and expire after 120 seconds.
 | Feature | Type | Description |
 | --- | --- | --- |
 | Lunar New Year 2026 | Message listener | During a fixed UTC window (2026-02-16–17), messages containing keywords like `năm mới`, `nmvv`, `2026`, or `new year` get a one-time personal greeting |
-| New Year 2027 | Message listener | On January 1, 2027 (UTC+7), each user gets one greeting for a message containing `năm mới`, `nmvv`, `2027`, or `new year`. Receipts are stored in `happy_new_year_2027`. |
+| New Year 2027 | Message listener | On January 1, 2027 (UTC+7), each user gets one greeting for a message containing `năm mới`, `nmvv`, `2027`, `new year`, `nam moi`, `cmnm`, `newyear`, `hny`, `giao thừa`, or `giao thua`. Receipts are stored in `happy_new_year_2027`. |
 
 **Modules:** `cogs.happy_new_year.happy_lunar_new_year_2026`, `cogs.happy_new_year.happy_new_year_2027`
 
