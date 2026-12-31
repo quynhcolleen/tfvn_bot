@@ -10,9 +10,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
+import re
 import sys
 from tempfile import NamedTemporaryFile
 from typing import Any
+from unicodedata import normalize
 
 import emoji
 
@@ -34,6 +36,14 @@ VIETNAM_TIMEZONE = timezone(timedelta(hours=7), name="Asia/Ho_Chi_Minh")
 MESSAGE_TYPES = (0, 19)
 CROSSPOST_COPY_FLAG = 1 << 1
 LONGEST_MESSAGE_LIMIT = 3
+_LINK_PATTERN = re.compile(
+    r"(?<![\w@])(?:https?://|www\.)(?:[^\s<>()\[\]]|\([^\s<>()]*\))+",
+    re.IGNORECASE,
+)
+_DISCORD_TAG = re.compile(
+    r"<(?:@[!&]?|#)\d+>|<t:\d+(?::[tTdDfFR])?>|</[^:<>]+:\d+>|@(?:everyone|here)\b"
+)
+_WORD_PATTERN = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 _IMAGE_EXTENSIONS = frozenset({
     "apng", "avif", "bmp", "gif", "heic", "heif", "ico", "jfif", "jpeg",
     "jpg", "jxl", "png", "svg", "tif", "tiff", "webp",
@@ -79,15 +89,33 @@ def _local_send_time(value: object) -> datetime:
     raise ValueError("timestamp must be an ISO 8601 datetime with an offset or an Extended JSON date.")
 
 
-def _content_length(row: dict[str, Any]) -> int:
-    if "content_length" in row:
-        count = row["content_length"]
-        if type(count) is not int or not 0 <= count < 2**63:
-            raise ValueError("content_length must be a nonnegative integer within BSON range.")
-        return count
+def _stored_count(row: dict[str, Any], key: str) -> int | None:
+    if key not in row:
+        return None
+    count = row[key]
+    if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count < 2**63:
+        raise ValueError(f"{key} must be a nonnegative integer within BSON range.")
+    return int(count)
 
+
+def _text_counts(row: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
+    """Count raw code points, words, and URL occurrences without retaining message text."""
+    characters = _stored_count(row, "content_length")
+    words = _stored_count(row, "word_count")
+    links = _stored_count(row, "link_count")
     content = row.get("content")
-    return len(content) if isinstance(content, str) else 0
+    if not isinstance(content, str):
+        return characters, words, links
+    if characters is None:
+        characters = len(content)
+    if words is None or links is None:
+        plain, occurrences = _LINK_PATTERN.subn(" ", content)
+        if links is None:
+            links = occurrences
+        if words is None:
+            plain = _DISCORD_TAG.sub(" ", CUSTOM_EMOJI_PATTERN.sub(" ", plain))
+            words = sum(1 for _ in _WORD_PATTERN.finditer(normalize("NFC", plain)))
+    return characters, words, links
 
 
 def _is_image_attachment(attachment: object) -> bool | None:
@@ -105,10 +133,7 @@ def _is_image_attachment(attachment: object) -> bool | None:
 
 def _photo_count(row: dict[str, Any]) -> int | None:
     if "photo_count" in row:
-        count = row["photo_count"]
-        if type(count) is not int or not 0 <= count < 2**63:
-            raise ValueError("photo_count must be a nonnegative integer within BSON range.")
-        return count
+        return _stored_count(row, "photo_count")
 
     attachments = row.get("attachments")
     if not isinstance(attachments, list):
@@ -153,7 +178,9 @@ class _MessageMetadata:
     member_id: int
     channel_id: int
     sent_at: datetime
-    character_count: int
+    character_count: int | None
+    word_count: int | None
+    link_count: int | None
     photo_count: int | None
     is_reply: bool
     reply_to: int | None
@@ -208,17 +235,25 @@ def _eligible_message(
         return None
     message_id_field = "message_id" if archive else "id"
     is_reply = message_type == 19 or (archive and row.get("reply_to") is not None)
+    characters, words, links = _text_counts(row)
     return _MessageMetadata(
         message_id=_discord_id(row.get(message_id_field), message_id_field),
         member_id=_discord_id(author_id, "author_id" if archive else "author.id"),
         channel_id=_discord_id(row.get("channel_id"), "channel_id"),
         sent_at=sent_at,
-        character_count=_content_length(row),
+        character_count=characters,
+        word_count=words,
+        link_count=links,
         photo_count=_photo_count(row),
         is_reply=is_reply,
         reply_to=_reply_target(row, guild_id, archive=archive) if is_reply else None,
         sent_emojis=_sent_emojis(row.get("content")),
     )
+
+
+def _sum_known(total: int | None, value: int | None) -> int | None:
+    """A single missing measurement makes that member's total unknown."""
+    return None if total is None or value is None else total + value
 
 
 @dataclass
@@ -227,6 +262,9 @@ class _MemberActivity:
     hours: Counter[int] = field(default_factory=Counter)
     channels: Counter[int] = field(default_factory=Counter)
     longest_messages: list[_MessageMetadata] = field(default_factory=list)
+    character_count: int | None = 0
+    word_count: int | None = 0
+    link_count: int | None = 0
     photo_count: int | None = 0
     reply_count: int = 0
     reply_targets: Counter[int] = field(default_factory=Counter)
@@ -237,10 +275,10 @@ class _MemberActivity:
         self.hours[message.sent_at.hour] += 1
         if message.channel_id in eligible_channel_ids:
             self.channels[message.channel_id] += 1
-        if self.photo_count is not None:
-            self.photo_count = (
-                self.photo_count + message.photo_count if message.photo_count is not None else None
-            )
+        self.character_count = _sum_known(self.character_count, message.character_count)
+        self.word_count = _sum_known(self.word_count, message.word_count)
+        self.link_count = _sum_known(self.link_count, message.link_count)
+        self.photo_count = _sum_known(self.photo_count, message.photo_count)
         self.reply_count += message.is_reply
         if message.reply_to is not None:
             self.reply_targets[message.reply_to] += 1
@@ -306,10 +344,12 @@ class _MemberActivity:
                 for entry in self.longest_messages
             ],
         }
-        if self.photo_count is not None:
-            if self.photo_count >= 2**63:
-                raise ValueError("Member photo_count exceeds BSON integer range.")
-            document["photo_count"] = self.photo_count
+        for key in ("character_count", "word_count", "link_count", "photo_count"):
+            count = getattr(self, key)
+            if count is not None:
+                if count >= 2**63:
+                    raise ValueError(f"Member {key} exceeds BSON integer range.")
+                document[key] = count
         if self.sent_emojis is not None:
             ranked_emojis = sorted(self.sent_emojis.items(), key=lambda item: (-item[1], item[0]))
             document["top_emojis"] = [

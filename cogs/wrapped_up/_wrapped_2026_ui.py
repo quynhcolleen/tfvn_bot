@@ -13,8 +13,12 @@ from discord.ext import commands
 
 from cogs.wrapped_up._wrapped_2026_card import render_wrapped_card
 from cogs.wrapped_up._wrapped_2026_data import (
+    BOOK_PAGE_BASIS,
     CUSTOM_EMOJI_PATTERN,
+    NO_CONTENT_TOTALS,
+    content_totals,
     emoji_display_label,
+    format_book_pages,
     format_message_share,
 )
 
@@ -37,11 +41,12 @@ PAGE_TITLES = (
     "Bạn hay trả lời",
     "Emoji dùng nhiều nhất",
     "Bạn hay trò chuyện với ai",
+    "Bạn đã viết bao nhiêu?",
 )
 PAGE_COLORS = (
     0xDD4462, 0xC44F80, 0xAA58A1, 0x8158BB,
     0x5D65C2, 0x3376A8, 0x008483, 0x288758, 0xA56C1A, 0x4769B3,
-    0xB85574, 0x4D89A1, 0xB8694E,
+    0xB85574, 0x4D89A1, 0xB8694E, 0x6954AF,
 )
 REPLY_PARTNERS_PAGE = 12
 _EMOJI_PAGE = 11
@@ -413,7 +418,7 @@ class Wrapped2026View(discord.ui.View):
                 return f"**{_number(replies)}** tin nhắn trả lời · **{share}** tổng số tin nhắn"
             case 11:
                 return _emoji_ranking(stats.get("top_emojis"))
-            case _:
+            case 12:
                 rows = stats.get("top_reply_partners")
                 if rows is None:
                     return "Chưa có dữ liệu thành viên được trả lời trong kỳ thống kê."
@@ -425,6 +430,15 @@ class Wrapped2026View(discord.ui.View):
                     f" · {_number(count)} lượt trả lời"
                     for name, count in partners
                 )
+            case 13:
+                lines = [
+                    f"**{_number(count)}** {label.lower()}"
+                    for label, count in content_totals(stats)
+                ]
+                if "character_count" in stats:
+                    pages = format_book_pages(stats["character_count"])
+                    lines.append(f"\n**{pages}** ({BOOK_PAGE_BASIS})")
+                return "\n".join(lines) or NO_CONTENT_TOTALS
 
     def _monthly_chart(self, counts: Sequence[int]) -> str:
         cut_month = self.data_through.month

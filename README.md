@@ -354,7 +354,7 @@ replies.
 
 ### Wrapped 2026
 
-`wrapped_2026` posts the first of thirteen portrait PNG cards directly in the
+`wrapped_2026` posts the first of fourteen portrait PNG cards directly in the
 current channel. With `COMMAND_PREFIX="!tfd "`, members type `!tfd wrapped_2026`.
 Anyone who can see that channel can read the current card. The requester uses
 **Trước** and **Sau** to change the page for everyone. Grant the bot **Embed
@@ -442,6 +442,22 @@ to three `{emoji, count}` entries and is omitted when content is incomplete.
 `top_reply_partners` holds up to three `{member_id, count}` entries. Both arrays
 sort by descending count, with the emoji token or numeric member ID first on
 ties. Only current guild members appear on the partner card.
+
+For **Bạn đã viết bao nhiêu?**, the builder calculates three member totals
+across all qualifying messages, counting each message ID once.
+
+- `character_count` sums the same Unicode lengths used for the longest-message
+  ranking, including whitespace. The bot estimates 2,000 characters per book page.
+- `word_count` counts Unicode letter and number sequences, keeping internal
+  apostrophes. It excludes URLs, Discord mentions, timestamps and custom emoji.
+- `link_count` counts occurrences of HTTP, HTTPS and `www.` links in message text,
+  including repeated links.
+
+The builder prefers explicit nonnegative integer `content_length`, `word_count`
+and `link_count` values on individual messages when available. It derives the
+remaining counts from `content`. An empty string gives known zeroes. A missing
+measurement on any qualifying message omits only that total for that member.
+
 Use integer Discord IDs and `YYYY-MM-DD` dates. Omit members with zero qualifying
 messages. The publisher validates the batch before writing any rows.
 
@@ -489,6 +505,9 @@ publisher supplies a `run_id` only for scheduled batches.
   "busiest_hour": 21,
   "peak_date": "2026-12-05",
   "peak_count": 38,
+  "character_count": 124600,
+  "word_count": 21302,
+  "link_count": 83,
   "photo_count": 126,
   "reply_count": 238,
   "top_emojis": [
@@ -531,6 +550,7 @@ counts for these synthetic entries. Original message links appear for public,
 non-NSFW text channels where the member has View Channel and Read Message
 History. The sample also supplies counts for images, replies, and emoji.
 Substitute a current guild member's ID to populate the reply partner card.
+On the last card, check that 124,600 characters yield **Khoảng 62,3 trang sách**.
 Add the optional fields to an existing mock row to populate the new cards.
 A standalone row needs its own `data_through` and an omitted `run_id`. To test
 scheduled updates, use the publisher to advance the test guild from a synthetic
